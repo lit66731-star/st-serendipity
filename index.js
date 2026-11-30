@@ -26,7 +26,7 @@ import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fade
 import { mountInkFx } from './src/ink-fx.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.4'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.7.5'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3961,50 +3961,112 @@ function diaryEntries() {
     return (Array.isArray(settings.diary) ? settings.diary : []).slice().sort((a, b) => (a.day || 0) - (b.day || 0));
 }
 
-// 生成线条勾勒的书架 SVG：只描边、不填充；每本书 = 一条日记（第 X 天）
-function buildDiaryShelfSvg(entries) {
-    const W = 640, H = 360;
-    const padLeft = 28, padRight = 28;
-    const bookW = 30, gap = 7, shelfH = 72;
-    const shelfYs = [128, 244, 360];
-    const perShelf = Math.floor((W - padLeft - padRight + gap) / (bookW + gap));
-    const p = [];
-    // 书架外框 + 每层搁板（纯线条）
-    const left = 16, right = W - 16, bottom = shelfYs[shelfYs.length - 1];
-    p.push('<line x1="' + left + '" y1="16" x2="' + left + '" y2="' + bottom + '"/>');
-    p.push('<line x1="' + right + '" y1="16" x2="' + right + '" y2="' + bottom + '"/>');
-    p.push('<line x1="' + left + '" y1="' + bottom + '" x2="' + right + '" y2="' + bottom + '"/>');
-    for (const y of shelfYs) {
-        p.push('<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '"/>');
+// 稳定的字符串哈希（FNV-1a）：书的宽高、地点初始位置都由它决定，重绘不跳
+function sdHash(str) {
+    let h = 2166136261;
+    const t = String(str);
+    for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+}
+// 由种子生成的伪随机序列（同一种子永远同一串）
+function sdRand(seed) {
+    let x = (seed >>> 0) || 1;
+    return () => {
+        x = Math.imul(x ^ (x >>> 15), 2246822507) >>> 0;
+        x = Math.imul(x ^ (x >>> 13), 3266489909) >>> 0;
+        x = (x ^ (x >>> 16)) >>> 0;
+        return x / 4294967296;
+    };
+}
+const SD_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
+// 线稿书架：按容器实际宽度出图（字号不随屏幕缩放），每本书 = 一天的日记；只描边、不填充
+function buildDiaryShelfSvg(entries, width) {
+    const W = Math.max(300, Math.round(width || 640));
+    const side = 14, inner = 16, rowH = 128, top = 16, gap = 5, ornament = 46;
+    const books = entries.map(e => {
+        const h = sdHash(e.id || e.day);
+        return { e, w: 24 + (h % 4) * 3, h: 72 + ((h >>> 3) % 5) * 7 };
+    });
+    // 按宽度把书排进各层，每层末尾留出摆件位置
+    const usable = W - side * 2 - inner * 2 - ornament;
+    const rows = [];
+    let cur = [], used = 0;
+    for (const bk of books) {
+        if (cur.length && used + bk.w > usable) { rows.push(cur); cur = []; used = 0; }
+        cur.push(bk); used += bk.w + gap;
     }
-    // 书（描边矩形 + 顶部标签第 X 天）
-    let bi = 0;
-    for (let s = 0; s < shelfYs.length && bi < entries.length; s++) {
-        const y = shelfYs[s];
-        for (let c = 0; c < perShelf && bi < entries.length; c++, bi++) {
-            const e = entries[bi];
-            const x = padLeft + c * (bookW + gap);
-            const h = shelfH - ((e.day || 0) % 3) * 6; // 高度微差，更自然
-            p.push(
-                '<g class="st-sd__diary-book" data-diary="' + e.id + '" role="button" tabindex="0">' +
-                '<rect x="' + x + '" y="' + (y - h) + '" width="' + bookW + '" height="' + h + '" rx="1.5" class="st-sd__diary-book-rect"/>' +
-                '<line x1="' + (x + 4) + '" y1="' + (y - h + 8) + '" x2="' + (x + bookW - 4) + '" y2="' + (y - h + 8) + '" class="st-sd__diary-book-line"/>' +
-                '<line x1="' + (x + 4) + '" y1="' + (y - h + 16) + '" x2="' + (x + bookW - 4) + '" y2="' + (y - h + 16) + '" class="st-sd__diary-book-line"/>' +
-                '<text x="' + (x + bookW / 2) + '" y="' + (y - h - 7) + '" text-anchor="middle" class="st-sd__diary-book-label">第' + e.day + '天</text>' +
-                '</g>'
-            );
-        }
+    if (cur.length) rows.push(cur);
+    const nRows = Math.max(2, rows.length);
+    const H = top + nRows * rowH + 44;
+    const base = top + nRows * rowH;
+    const p = [];
+    // 框架：两侧立柱 + 顶板淡线 + 底座
+    p.push('<path d="M' + side + ' ' + top + 'V' + (base + 8) + 'M' + (W - side) + ' ' + top + 'V' + (base + 8) + '"/>');
+    p.push('<path class="soft" d="M' + (side + 6) + ' ' + (top + 4) + 'H' + (W - side - 6) + '"/>');
+    p.push('<path d="M' + (side - 6) + ' ' + (base + 8) + 'H' + (W - side + 6) + '"/>');
+    for (let r = 0; r < nRows; r++) {
+        const y = top + (r + 1) * rowH;
+        p.push('<path d="M' + side + ' ' + y + 'H' + (W - side) + '"/><path class="soft" d="M' + side + ' ' + (y - 3) + 'H' + (W - side) + '"/>');
+        if (r < nRows - 1) p.push('<text class="st-sd__diary-vol" x="' + (side + 6) + '" y="' + (y + 14) + '">VOL. ' + (SD_ROMAN[r] || (r + 1)) + '</text>'); // 最后一层贴着底座，不标
+    }
+    rows.forEach((row, r) => {
+        const y = top + (r + 1) * rowH - 3;
+        let x = side + inner;
+        row.forEach((bk, i) => {
+            const isLast = r === rows.length - 1 && i === row.length - 1;
+            const lean = isLast && row.length > 1 && (x + bk.w + ornament) < (W - side - inner);
+            if (lean) x += Math.round(bk.h * 0.2); // 斜靠：顶部倒向左邻，底部往右让出空隙
+            const day = bk.e.day != null ? bk.e.day : '?';
+            const top0 = y - bk.h;
+            const g = '<rect x="' + x + '" y="' + top0 + '" width="' + bk.w + '" height="' + bk.h + '" rx="1"/>' +
+                '<path d="M' + (x + 4) + ' ' + (top0 + 8) + 'h' + (bk.w - 8) + 'M' + (x + 4) + ' ' + (top0 + 12) + 'h' + (bk.w - 8) + 'M' + (x + 4) + ' ' + (y - 10) + 'h' + (bk.w - 8) + '"/>' +
+                '<path class="soft" d="M' + (x + bk.w / 2) + ' ' + (top0 + 20) + 'v6"/>' +
+                '<text class="st-sd__diary-num" x="' + (x + bk.w / 2) + '" y="' + (top0 + bk.h / 2 + 8) + '" text-anchor="middle">' + escapeHtml(String(day)) + '</text>';
+            p.push('<g class="st-sd__diary-book" data-diary="' + escapeHtml(String(bk.e.id)) + '" role="button" tabindex="0"><title>第 ' + escapeHtml(String(day)) + ' 天</title>' +
+                (lean ? '<g transform="rotate(-11 ' + x + ' ' + y + ')">' + g + '</g>' : g) + '</g>');
+            x += bk.w + gap;
+        });
+    });
+    // 末层摆件：书立 + 一盏线稿烛台（纯装饰）
+    {
+        const r = Math.max(0, rows.length - 1);
+        const y = top + (r + 1) * rowH - 3;
+        const ox = W - side - inner - 30;
+        p.push('<g class="st-sd__diary-ornament"><path d="M' + ox + ' ' + y + 'V' + (y - 40) + 'h4V' + (y - 4) + 'h14"/>' +
+            '<path d="M' + (ox + 24) + ' ' + y + 'h12M' + (ox + 30) + ' ' + y + 'v-22"/><rect x="' + (ox + 27) + '" y="' + (y - 34) + '" width="6" height="12"/>' +
+            '<path class="soft" d="M' + (ox + 30) + ' ' + (y - 34) + 'c-3-4 0-8 0-10c0 2 3 6 0 10z"/></g>');
+    }
+    // 空层：几本虚线书影，表示「待续」
+    for (let r = rows.length; r < nRows; r++) {
+        const y = top + (r + 1) * rowH - 3;
+        let x = side + inner;
+        const ghost = [26, 30, 24, 28, 25];
+        ghost.forEach((w, i) => {
+            const h = 66 + (i % 3) * 8;
+            p.push('<rect class="st-sd__diary-ghost" x="' + x + '" y="' + (y - h) + '" width="' + w + '" height="' + h + '" rx="1"/>');
+            x += w + gap;
+        });
+        p.push('<text class="st-sd__diary-vol" x="' + (x + 10) + '" y="' + (y - 8) + '">待续 · TO BE WRITTEN</text>');
     }
     if (!entries.length) {
-        p.push('<text x="' + (W / 2) + '" y="176" text-anchor="middle" class="st-sd__diary-empty">书架还空着 · 天数推进后会自动生成日记</text>');
+        p.push('<text class="st-sd__diary-empty" x="' + (W / 2) + '" y="' + (top + rowH - 46) + '" text-anchor="middle">书架还空着 · 天数推进后会自动写日记</text>');
     }
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="st-sd__diary-svg" xmlns="http://www.w3.org/2000/svg">' + p.join('') + '</svg>';
+    const days = entries.map(e => e.day).filter(d => d != null);
+    p.push('<text class="st-sd__diary-vol" x="' + (side + 2) + '" y="' + (H - 6) + '">DIARY · ' + entries.length + ' 册</text>');
+    if (days.length) {
+        p.push('<text class="st-sd__diary-vol" x="' + (W - side - 2) + '" y="' + (H - 6) + '" text-anchor="end">DAY ' + String(Math.min(...days)).padStart(3, '0') + ' — ' + String(Math.max(...days)).padStart(3, '0') + '</text>');
+    }
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" class="st-sd__diary-svg" xmlns="http://www.w3.org/2000/svg">' + p.join('') + '</svg>';
 }
 
 function renderDiary() {
     const el = $('#st-serendipity .st-sd__diary');
     if (!el.length) return;
-    el.html(buildDiaryShelfSvg(diaryEntries()));
+    const list = diaryEntries();
+    el.html(sdSec('01', '日记书架', list.length + ' 册') + '<div class="st-sd__diary-stage"></div>');
+    const stage = el.find('.st-sd__diary-stage');
+    stage.html(buildDiaryShelfSvg(list, stage[0].clientWidth || el[0].clientWidth || 640));
 }
 
 function openDiaryModal(diaryId) {
@@ -4012,7 +4074,8 @@ function openDiaryModal(diaryId) {
     if (!overlay.length) return;
     const d = (Array.isArray(settings.diary) ? settings.diary : []).find(x => x.id === diaryId);
     if (!d) return;
-    overlay.find('.st-sd__diary-modal-day').text('第 ' + (d.day != null ? d.day : '?') + ' 天');
+    overlay.find('.st-sd__diary-modal-day').text('DIARY · DAY ' + (d.day != null ? String(d.day).padStart(3, '0') : '???'));
+    overlay.find('.st-sd__diary-modal-title').text('第 ' + (d.day != null ? d.day : '?') + ' 天');
     overlay.find('.st-sd__diary-modal-body').html(d.text ? '<pre class="st-sd__diary-text">' + escapeHtml(d.text) + '</pre>' : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
     overlay.show();
 }
@@ -4094,14 +4157,29 @@ async function processPendingDiary() {
 }
 
 // ---------------- 地图（地点自动布局） ----------------
-function collectMapLocations() {
-    const freq = {};
-    const bump = (name) => { if (name) freq[name] = (freq[name] || 0) + 1; };
-    if (Array.isArray(settings.timeline)) {
-        for (const t of settings.timeline) if (t && typeof t.location === 'string') bump(t.location.trim());
+// 时间轴里每个地点的到访记录（按时间轴顺序），当前地点即使还没进时间轴也算一次
+function mapVisits() {
+    const by = new Map();
+    const order = [];
+    const tl = (Array.isArray(settings.timeline) ? settings.timeline : []).map((t, i) => ({ t, i })).filter(x => x.t);
+    tl.sort((a, b) => ((a.t.day != null ? a.t.day : 1e9) - (b.t.day != null ? b.t.day : 1e9)) || (a.i - b.i)); // 按天排，同一天保持原顺序
+    for (const { t } of tl) {
+        const name = typeof t.location === 'string' ? t.location.trim() : '';
+        if (!name) continue;
+        if (!by.has(name)) by.set(name, []);
+        by.get(name).push({ day: t.day, time: t.time || '', period: t.period || '', event: t.event || '' });
+        order.push(name);
     }
-    if (typeof settings.storyLocation === 'string') bump(settings.storyLocation.trim());
-    return Object.keys(freq).map(name => ({ name, count: freq[name] }));
+    const here = typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '';
+    if (here && !by.has(here)) { by.set(here, [{ day: settings.storyDay, time: settings.storyTime || '', period: settings.storyPeriod || '', event: '（当前所在）' }]); order.push(here); }
+    return { by, order, here };
+}
+
+function collectMapLocations() {
+    const { by, order } = mapVisits();
+    const firstSeen = [];
+    for (const n of order) if (!firstSeen.includes(n)) firstSeen.push(n);
+    return firstSeen.map(name => ({ name, count: by.get(name).length }));
 }
 
 function mapSizeFor(count, maxCount) {
@@ -4111,48 +4189,127 @@ function mapSizeFor(count, maxCount) {
     if (r >= 0.3) return '中';
     return '小';
 }
+const MAP_RADIUS = { 大: 28, 中: 20, 小: 14 };
 
+// 布局：已有地点保持原位（归一化坐标 nx/ny），新地点在 640×400 的参照画布上「最佳候选采样」找最空的位置
 function rebuildMap() {
     const locs = collectMapLocations();
-    locs.sort((a, b) => b.count - a.count);
     const maxCount = locs.reduce((m, l) => Math.max(m, l.count), 0);
-    const W = 640, H = 360, pad = 46;
-    const n = locs.length;
-    const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
-    const rows = Math.max(1, Math.ceil(n / cols));
-    const cw = cols > 1 ? (W - pad * 2) / (cols - 1) : 0;
-    const ch = rows > 1 ? (H - pad * 2) / (rows - 1) : 0;
-    settings.map = locs.map((l, i) => {
-        const col = i % cols, row = Math.floor(i / cols);
-        const x = cols === 1 ? W / 2 : pad + col * cw;
-        const y = rows === 1 ? H / 2 : pad + row * ch;
-        return { id: uid(), name: l.name, size: mapSizeFor(l.count, maxCount), x, y };
-    });
+    const CW = 640, CH = 400, pad = 64;
+    const prev = new Map((Array.isArray(settings.map) ? settings.map : []).filter(m => m && m.nx != null && m.ny != null).map(m => [m.name, m]));
+    const placed = [];
+    for (const l of locs) {
+        const size = mapSizeFor(l.count, maxCount);
+        const old = prev.get(l.name);
+        if (old) { placed.push({ id: old.id, name: l.name, size, nx: old.nx, ny: old.ny }); continue; }
+        const rnd = sdRand(sdHash(l.name));
+        let best = null, bestScore = -Infinity;
+        for (let k = 0; k < 48; k++) {
+            const x = pad + rnd() * (CW - pad * 2), y = pad + rnd() * (CH - pad * 2);
+            let score = Infinity;
+            for (const q of placed) {
+                const qx = pad + q.nx * (CW - pad * 2), qy = pad + q.ny * (CH - pad * 2);
+                score = Math.min(score, Math.hypot(x - qx, y - qy) - MAP_RADIUS[q.size] - MAP_RADIUS[size]);
+            }
+            if (!placed.length) score = -Math.hypot(x - CW / 2, y - CH / 2); // 第一个地点尽量居中
+            if (score > bestScore) { bestScore = score; best = { x, y }; }
+        }
+        placed.push({ id: uid(), name: l.name, size, nx: (best.x - pad) / (CW - pad * 2), ny: (best.y - pad) / (CH - pad * 2) });
+    }
+    settings.map = placed;
 }
 
 function renderMap() {
     const el = $('#st-serendipity .st-sd__map');
     if (!el.length) return;
-    const sig = collectMapLocations().map(l => l.name + ':' + l.count).sort().join('|');
-    if (sig !== settings.mapSignature) {
+    const sig = collectMapLocations().map(l => l.name + ':' + l.count).join('|');
+    if (sig !== settings.mapSignature || (Array.isArray(settings.map) && settings.map.some(m => m && m.nx == null))) {
         rebuildMap();
         settings.mapSignature = sig;
         saveSettings();
     }
     const locs = Array.isArray(settings.map) ? settings.map : [];
+    el.html(sdSec('01', '行迹地图', locs.length + ' 处') + '<div class="st-sd__map-stage"></div>');
+    const stage = el.find('.st-sd__map-stage');
     if (!locs.length) {
-        el.html('<div class="st-sd__empty">还没有地点。剧情里出现地点后，地图会自动生成。</div>');
+        stage.html('<div class="st-sd__floor-empty">还没有地点。剧情里出现地点后，地图会自动生成。</div>');
         return;
     }
-    const radius = { 大: 26, 中: 19, 小: 13 };
-    const parts = locs.map(l => {
-        const r = radius[l.size] || 14;
-        return '<g class="st-sd__map-loc" style="cursor:pointer">' +
-            '<circle cx="' + l.x + '" cy="' + l.y + '" r="' + r + '" class="st-sd__map-circle"/>' +
-            '<text x="' + l.x + '" y="' + (l.y + r + 16) + '" text-anchor="middle" class="st-sd__map-label">' + escapeHtml(l.name) + '</text>' +
-            '</g>';
-    });
-    el.html('<svg viewBox="0 0 640 360" class="st-sd__map-svg" xmlns="http://www.w3.org/2000/svg">' + parts.join('') + '</svg>');
+    const { by, order, here } = mapVisits();
+    const W = Math.max(300, Math.round(stage[0].clientWidth || el[0].clientWidth || 640));
+    const H = Math.max(260, Math.min(520, Math.round(W * (W < 520 ? 0.95 : 0.56)))); // 窄屏竖一点，地点不挤
+    const sc = Math.min(1, W / 640);
+    const pad = Math.round(16 + 48 * sc);
+    const pos = new Map(locs.map(l => [l.name, { x: pad + l.nx * (W - pad * 2), y: pad + l.ny * (H - pad * 2) - 6, r: MAP_RADIUS[l.size] * (0.62 + 0.38 * sc) }]));
+    const p = [];
+    // 点阵底纹 + 外框 + 坐标刻度
+    const step = 22;
+    for (let x = step; x < W; x += step) for (let y = step; y < H; y += step) p.push('<circle class="dot" cx="' + x + '" cy="' + y + '" r=".6"/>');
+    p.push('<rect class="soft" x=".5" y=".5" width="' + (W - 1) + '" height="' + (H - 1) + '"/>');
+    for (let x = step * 4, k = 0; x < W - 70; x += step * 4, k++) p.push('<text class="st-sd__map-tick" x="' + x + '" y="12" text-anchor="middle">' + String.fromCharCode(65 + k) + '</text>');
+    for (let y = step * 4, k = 1; y < H - 10; y += step * 4, k++) p.push('<text class="st-sd__map-tick" x="6" y="' + (y + 3) + '">' + k + '</text>');
+    // 行迹：按时间轴先后连虚线（相邻重复去掉）
+    const names = order.filter((n, i) => i === 0 || n !== order[i - 1]).filter(n => pos.has(n));
+    const seg = new Set();
+    for (let i = 1; i < names.length; i++) seg.add(names[i - 1] + '\u0000' + names[i]);
+    const drawn = new Set();
+    for (let i = 1; i < names.length; i++) {
+        const key = names[i - 1] + '\u0000' + names[i];
+        if (drawn.has(key)) continue; // 同方向重复走过只画一次
+        drawn.add(key);
+        const a = pos.get(names[i - 1]), b = pos.get(names[i]);
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        const ua = (a.r + 7) / d, ub = (b.r + 7) / d;
+        if (!d || ua + ub >= 1) continue; // 两圈挨得太近，不画
+        // 来回都走过：两条线各往自己右手边错开 3px，箭头不再叠成「×」
+        const both = seg.has(names[i] + '\u0000' + names[i - 1]);
+        const ox = both ? (-dy / d) * 3 : 0, oy = both ? (dx / d) * 3 : 0;
+        const x1 = a.x + dx * ua + ox, y1 = a.y + dy * ua + oy, x2 = b.x - dx * ub + ox, y2 = b.y - dy * ub + oy;
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ang = Math.atan2(dy, dx) * 180 / Math.PI;
+        p.push('<path class="route" d="M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'L' + x2.toFixed(1) + ' ' + y2.toFixed(1) + '"/>' +
+            '<path class="route-arrow" d="M-3.5 -3L1 0L-3.5 3" transform="translate(' + mx.toFixed(1) + ' ' + my.toFixed(1) + ') rotate(' + ang.toFixed(1) + ')"/>');
+    }
+    // 地点：主圈 + 外淡圈 + 圆心；当前所在多一道虚线圈 + HERE
+    for (const l of locs) {
+        const q = pos.get(l.name);
+        const n = by.has(l.name) ? by.get(l.name).length : 0;
+        const isHere = l.name === here;
+        p.push('<g class="st-sd__map-loc' + (isHere ? ' is-here' : '') + '" data-place="' + escapeHtml(l.name) + '" role="button" tabindex="0">' +
+            '<circle class="hit" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 10) + '"/>' +
+            '<circle class="soft" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 5) + '"/>' +
+            '<circle class="ring" cx="' + q.x + '" cy="' + q.y + '" r="' + q.r + '"/>' +
+            '<circle cx="' + q.x + '" cy="' + q.y + '" r="1.6"/>' +
+            (isHere ? '<circle class="here" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 11) + '"/><text class="st-sd__map-tick" x="' + (q.x + q.r + 14) + '" y="' + (q.y - q.r - 6) + '">HERE</text>' : '') +
+            '<text class="st-sd__map-label" x="' + q.x + '" y="' + (q.y + q.r + 18) + '" text-anchor="middle">' + escapeHtml(l.name) + '</text>' +
+            '<text class="st-sd__map-tick" x="' + q.x + '" y="' + (q.y + q.r + 30) + '" text-anchor="middle">×' + n + '</text></g>');
+    }
+    // 指北针 + 比例尺
+    const cx = W - 34, cy = 38;
+    p.push('<g class="st-sd__map-deco"><circle cx="' + cx + '" cy="' + cy + '" r="15"/><path class="soft" d="M' + cx + ' ' + (cy - 21) + 'V' + (cy + 21) + 'M' + (cx - 21) + ' ' + cy + 'H' + (cx + 21) + '"/>' +
+        '<path d="M' + cx + ' ' + (cy - 13) + 'l4 13-4 13-4-13z"/><text class="st-sd__map-tick" x="' + cx + '" y="' + (cy - 24) + '" text-anchor="middle">N</text></g>');
+    p.push('<g class="st-sd__map-deco"><path d="M16 ' + (H - 16) + 'h60M16 ' + (H - 20) + 'v8M46 ' + (H - 18) + 'v4M76 ' + (H - 20) + 'v8"/>' +
+        '<text class="st-sd__map-tick" x="16" y="' + (H - 26) + '">0 · 5 · 10 里</text></g>');
+    stage.html('<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" class="st-sd__map-svg" xmlns="http://www.w3.org/2000/svg">' + p.join('') + '</svg>');
+}
+
+// 点地点：弹窗列出到访记录（第几天 / 时间 / 发生了什么）
+function openPlaceModal(name) {
+    const overlay = $('#st-serendipity .st-sd__place-overlay');
+    if (!overlay.length) return;
+    const { by, here } = mapVisits();
+    const visits = by.get(name) || [];
+    const days = visits.map(v => v.day).filter(d => d != null);
+    overlay.find('.st-sd__place-modal-k').text('PLACE · ' + visits.length + ' 次到访' + (name === here ? ' · 当前所在' : ''));
+    overlay.find('.st-sd__place-modal-name').text(name);
+    overlay.find('.st-sd__place-modal-sub').text(days.length ? ('第 ' + Math.min(...days) + ' 天 — 第 ' + Math.max(...days) + ' 天') : '');
+    overlay.find('.st-sd__place-modal-body').html(visits.length
+        ? '<ol class="st-sd__place-visits">' + visits.map(v => '<li><span class="st-sd__place-when">' + (v.day != null ? 'DAY ' + String(v.day).padStart(3, '0') : 'DAY ???') + (v.time ? ' · ' + escapeHtml(v.time) : '') + '</span><span class="st-sd__place-what">' + escapeHtml(v.event || '（没有记录事件）') + '</span></li>').join('') + '</ol>'
+        : '<div class="st-sd__floor-empty">还没有到访记录。</div>');
+    overlay.show();
+}
+function closePlaceModal() {
+    const overlay = $('#st-serendipity .st-sd__place-overlay');
+    if (overlay.length) overlay.hide();
 }
 function closeFloorModal() {
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
@@ -6056,7 +6213,7 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="diary" style="display:none">
         <div class="st-sd__diary"></div>
-        <div class="st-sd__hint">日记跟随剧情时间：每过一天（第 X 天 → 第 X+1 天）自动为刚过去的那天写一条叙事日记。点书架上的书查看；SVG 线条勾勒、无填充色。</div>
+        <div class="st-sd__hint">日记跟随剧情时间：每过一天（第 X 天 → 第 X+1 天）自动为刚结束的那天写一篇叙事日记。书脊上的数字是第几天，点书翻阅。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="recall" style="display:none">
@@ -6143,7 +6300,7 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="map" style="display:none">
         <div class="st-sd__map"></div>
-        <div class="st-sd__hint">地图随剧情自动生成：从时间轴里收集出现过的地点，按出现频率分配大小（大/中/小），自动布局位置。地点越多，地图越丰富。</div>
+        <div class="st-sd__hint">地图随剧情自动生成：从时间轴收集出现过的地点，去得越多圈越大；虚线是剧情里的行走先后，虚线外圈 + HERE 是当前所在。老地点位置固定，新地点自动找空处放。点地点看到访记录。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="storyline" style="display:none">
@@ -6283,9 +6440,20 @@ function buildPanel() {
           </div>
         </div>
       </div>
+      <div class="st-sd__modal-overlay st-sd__place-overlay" style="display:none">
+        <div class="st-sd__modal st-sd__place-modal">
+          <div class="st-sd__modal-k"><span class="st-sd__place-modal-k"></span></div>
+          <div class="st-sd__modal-title"><span class="st-sd__place-modal-name"></span><span class="st-sd__place-modal-sub"></span></div>
+          <div class="st-sd__place-modal-body"></div>
+          <div class="st-sd__modal-actions">
+            <button type="button" class="st-sd__modal-cancel">关闭</button>
+          </div>
+        </div>
+      </div>
       <div class="st-sd__modal-overlay st-sd__diary-overlay" style="display:none">
         <div class="st-sd__modal st-sd__diary-modal">
-          <div class="st-sd__modal-title">日记<span class="st-sd__diary-modal-day"></span></div>
+          <div class="st-sd__modal-k"><span class="st-sd__diary-modal-day"></span></div>
+          <div class="st-sd__modal-title st-sd__diary-modal-title"></div>
           <div class="st-sd__diary-modal-body"></div>
           <div class="st-sd__modal-actions">
             <button type="button" class="st-sd__modal-cancel">关闭</button>
@@ -6299,6 +6467,17 @@ function buildPanel() {
     if (window.ResizeObserver) {
         const ro = new ResizeObserver(() => { moveTabInk(false); moveSubInk(false); });
         document.querySelectorAll('#st-serendipity .st-sd__tab, #st-serendipity .st-sd__subtab').forEach(t => ro.observe(t));
+        let lastW = { diary: 0, map: 0 };
+        const art = new ResizeObserver((ents) => {
+            for (const en of ents) {
+                const key = en.target.classList.contains('st-sd__diary') ? 'diary' : 'map';
+                const w = Math.round(en.contentRect.width);
+                if (!w || Math.abs(w - lastW[key]) < 8) continue;
+                lastW[key] = w;
+                requestAnimationFrame(() => { if (key === 'diary') renderDiary(); else renderMap(); });
+            }
+        });
+        document.querySelectorAll('#st-serendipity .st-sd__diary, #st-serendipity .st-sd__map').forEach(n => art.observe(n));
     }
     renderModelOverview(); // 模型页现在是默认首页：进来先看到三个任务各自用哪个模型，未配置就引导去接 API
 }
@@ -6377,6 +6556,10 @@ function bindPanelEvents() {
         openDiaryModal(String($(this).data('diary')));
     });
     panel.on('click', '.st-sd__diary-overlay .st-sd__modal-cancel', closeDiaryModal);
+    // 地图：点地点看到访记录（用 attr 取名字，避免 jQuery 把纯数字地名转成数字）
+    panel.on('click', '.st-sd__map-loc', function () { openPlaceModal(String($(this).attr('data-place') || '')); });
+    panel.on('click', '.st-sd__place-overlay .st-sd__modal-cancel', closePlaceModal);
+    panel.on('click', '.st-sd__place-overlay', function (e) { if (e.target === this) closePlaceModal(); });
     panel.on('click', '.st-sd__diary-overlay', function (e) { if (e.target === this) closeDiaryModal(); });
     // 模型选择弹窗：点模型即绑定到当前任务
     panel.on('click', '.st-sd__model-item', function () {
