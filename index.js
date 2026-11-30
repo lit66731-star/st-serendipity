@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.8.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.8.3'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5442,15 +5442,16 @@ function staleBadge(flag) {
 function renderWorldState() {
     const list = $('#st-serendipity .st-sd__world-list');
     if (!list.length) return;
+    $('#st-serendipity .st-sd__world-count').text(settings.worldState.length + ' 项');
     if (!settings.worldState.length) {
-        list.html('<div class="st-sd__empty">暂无世界状态，总结后自动提取，或在上方手动添加</div>');
+        list.html('<div class="st-sd__floor-empty">暂无物品或日程。总结后会自动提取，也可以在上方手动添加。</div>');
         return;
     }
     let html = '';
     for (const cat of WORLD_CATS) {
         const items = settings.worldState.filter(e => e.cat === cat);
         if (!items.length) continue;
-        html += '<div class="st-sd__world-cat-title">' + escapeHtml(cat) + '</div>';
+        html += '<div class="st-sd__world-cat-title"><span>' + escapeHtml(cat) + '</span><em>' + items.length + '</em></div>';
         html += items.map(e => {
             if (e.id === worldEditingId) {
                 return '<div class="st-sd__world-item is-editing" data-id="' + e.id + '">'
@@ -5468,13 +5469,27 @@ function renderWorldState() {
     list.html(html);
 }
 
-// 角色实体（列表：姓名 / 身份域 / 年龄 / 简介）
+// 人物线稿印章：双圈 + 名字首字 + 按名字哈希出的刻度（每个人都不一样）
+function npcSigil(n) {
+    const h = sdHash((n.name || '') + '|' + (n.id || ''));
+    const k = 5 + (h % 6), off = (h >>> 4) % 360;
+    let ticks = '';
+    for (let i = 0; i < k; i++) {
+        const a = (off + i * 360 / k) * Math.PI / 180;
+        ticks += 'M' + (22 + Math.cos(a) * 17).toFixed(1) + ' ' + (22 + Math.sin(a) * 17).toFixed(1) + 'L' + (22 + Math.cos(a) * 21).toFixed(1) + ' ' + (22 + Math.sin(a) * 21).toFixed(1);
+    }
+    const ch = Array.from(String(n.name || '?'))[0] || '?';
+    return '<svg class="st-sd__npc-sigil" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><circle class="soft" cx="22" cy="22" r="15.5"/><path d="' + ticks + '"/><text x="22" y="27" text-anchor="middle">' + escapeHtml(ch) + '</text></svg>';
+}
+
+// 角色实体（卡片：印章 / 姓名 / 年龄 · 身份域 / 简介 / 状态清单）
 function renderNpcs() {
     const list = $('#st-serendipity .st-sd__npc-list');
     if (!list.length) return;
     $('#st-serendipity .st-sd__npc-auto').prop('checked', !!settings.autoRegisterEntities);
+    $('#st-serendipity .st-sd__npc-count').text(settings.entities.length + ' 人');
     if (!settings.entities.length) {
-        list.html('<div class="st-sd__empty">暂无人物档案。总结时若出现新人物可手动登记，或在上方添加。</div>');
+        list.html('<div class="st-sd__floor-empty">暂无人物档案。总结时会自动登记在场人物，也可以在下方「登记新人物」手动添加。</div>');
         return;
     }
     list.html(settings.entities.map(n => {
@@ -5495,18 +5510,19 @@ function renderNpcs() {
                 + '</div>';
         }
         const domain = entityDomain(n);
-        const stateChips = [['身体', n.body], ['心理', n.mind], ['目标', n.goal], ['秘密', n.secret], ['承诺', n.promise]]
+        const rows = [['身体', n.body], ['心理', n.mind], ['目标', n.goal], ['秘密', n.secret], ['承诺', n.promise]]
             .filter(x => x[1])
-            .map(x => '<span class="st-sd__npc-state">' + x[0] + '：' + escapeHtml(x[1]) + '</span>')
+            .map(x => '<dt>' + x[0] + '</dt><dd' + (x[0] === '秘密' ? ' class="is-secret"' : '') + '>' + escapeHtml(x[1]) + '</dd>')
             .join('');
+        const meta = [n.age ? escapeHtml(n.age) + ' 岁' : '', domain ? escapeHtml(domain) : ''].filter(Boolean).join(' · ');
         return '<div class="st-sd__npc-item" data-id="' + n.id + '">'
-            + '<span class="st-sd__npc-name">' + escapeHtml(n.name) + '</span>'
-            + staleBadge(n.needsReview)
-            + (domain ? '<span class="st-sd__npc-domain">' + escapeHtml(domain) + '</span>' : '')
-            + (n.age ? '<span class="st-sd__npc-age">' + escapeHtml(n.age) + '岁</span>' : '')
-            + (n.note ? '<span class="st-sd__npc-note">' + escapeHtml(n.note) + '</span>' : '')
-            + stateChips
+            + '<div class="st-sd__npc-top">' + npcSigil(n)
+            + '<div class="st-sd__npc-id"><div class="st-sd__npc-cname">' + escapeHtml(n.name) + staleBadge(n.needsReview) + '</div>'
+            + (meta ? '<div class="st-sd__npc-meta">' + meta + '</div>' : '') + '</div>'
             + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__npc-edit" data-id="' + n.id + '">编辑</button><button type="button" class="st-sd__npc-del" data-id="' + n.id + '">删除</button></span>'
+            + '</div>'
+            + (n.note ? '<div class="st-sd__npc-cnote">' + escapeHtml(n.note) + '</div>' : '')
+            + (rows ? '<dl class="st-sd__npc-dl">' + rows + '</dl>' : '')
             + '</div>';
     }).join(''));
 }
@@ -5528,7 +5544,7 @@ function renderPendingAssignments() {
             return '<button type="button" class="st-sd__pend-merge" data-id="' + escapeHtml(p.id) + '" data-cid="' + escapeHtml(cid) + '">归到 ' + escapeHtml(label) + '</button>';
         }).join('');
         return '<div class="st-sd__pend-item" data-id="' + escapeHtml(p.id) + '">'
-            + '<div class="st-sd__pend-head">⚠ 同名角色「' + escapeHtml(p.name) + '」待确认归属 <span class="st-sd__pend-domain">' + escapeHtml(domainText) + '</span></div>'
+            + '<div class="st-sd__pend-head"><b>待确认</b>同名角色「' + escapeHtml(p.name) + '」该归给谁？<span class="st-sd__pend-domain">' + escapeHtml(domainText) + '</span></div>'
             + '<div class="st-sd__pend-actions">' + candBtns
             + '<button type="button" class="st-sd__pend-new" data-id="' + escapeHtml(p.id) + '">新建独立实体</button>'
             + '<button type="button" class="st-sd__pend-skip" data-id="' + escapeHtml(p.id) + '">忽略</button>'
@@ -5563,8 +5579,9 @@ function renderRelationship() {
     const list = $('#st-serendipity .st-sd__rel-list');
     if (!list.length) return;
     renderRelSelects();
+    $('#st-serendipity .st-sd__rel-count').text(settings.relationshipLines.length + ' 条');
     if (!settings.relationshipLines.length) {
-        list.html('<div class="st-sd__empty">暂无关系线。总结时若发现人物关系变化会自动建立，或在上方手动建立。</div>');
+        list.html('<div class="st-sd__floor-empty">暂无关系线。总结发现人物关系变化时会自动建立，也可以在下方「建立关系线」手动建立。</div>');
         return;
     }
     const affClass = v => {
@@ -5576,7 +5593,7 @@ function renderRelationship() {
         const hist = l.history.slice().sort((a, b) => (a.day == null ? 1 : 0) - (b.day == null ? 1 : 0) || (a.day || 0) - (b.day || 0));
         html += '<div class="st-sd__rel-item" data-id="' + l.id + '">';
         html += '<div class="st-sd__rel-head">'
-            + '<span class="st-sd__rel-pair">' + escapeHtml(resolveEntityRef(l.a).display) + ' <span class="st-sd__rel-arrow">→</span> ' + escapeHtml(resolveEntityRef(l.b).display) + '</span>'
+            + '<span class="st-sd__rel-pair"><span>' + escapeHtml(resolveEntityRef(l.a).display) + '</span><svg class="st-sd__rel-arrow" viewBox="0 0 44 10" aria-hidden="true"><circle cx="3" cy="5" r="2.2"/><path d="M6 5h36M37 1.5l5 3.5-5 3.5"/></svg><span>' + escapeHtml(resolveEntityRef(l.b).display) + '</span></span>'
             + staleBadge(l.needsReview)
             + '<button type="button" class="st-sd__rel-del" data-id="' + l.id + '">删除</button>'
             + '</div>';
@@ -5588,7 +5605,7 @@ function renderRelationship() {
         if (hist.length) {
             html += '<div class="st-sd__rel-hist">';
             for (const h of hist) {
-                const day = h.day != null ? '第' + h.day + '天' : '—';
+                const day = h.day != null ? 'DAY ' + String(h.day).padStart(3, '0') : 'DAY ???';
                 const reason = h.reason + (h.event ? (h.reason ? ' · ' : '') + '「' + h.event + '」' : '');
                 html += '<div class="st-sd__rel-row">'
                     + '<div class="st-sd__rel-row-top">'
@@ -6292,39 +6309,45 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="people" style="display:none">
-        <div class="st-sd__section-title">人物档案</div>
+        <div class="st-sd__sec"><b>01</b><h3>人物档案</h3><i></i><span class="st-sd__npc-count"></span></div>
         <div class="st-sd__toolbar">
           <label class="st-sd__switch" title="开启后，每次总结会自动把在场人物登记进人物档案，并带出模型给出的年龄/简介/身份域与身体/心理/目标/秘密/承诺（身份域只补空字段、状态快照更新；同名多个按身份域自动归属，拿不准的会弹在下方待你确认）">
             <input type="checkbox" class="st-sd__npc-auto"><span class="st-sd__switch-slider"></span>
           </label>
           <span class="st-sd__label">总结时自动登记在场人物</span>
         </div>
-        <div class="st-sd__add-row">
-          <input type="text" class="st-sd__npc-world" placeholder="世界/平行世界（可空）">
-          <input type="text" class="st-sd__npc-timeline" placeholder="时间线/前世今生（可空）">
-          <input type="text" class="st-sd__npc-identity" placeholder="身份/职业（可空）">
-        </div>
-        <div class="st-sd__add-row">
-          <input type="text" class="st-sd__npc-name" placeholder="姓名">
-          <input type="text" class="st-sd__npc-age" placeholder="年龄（可空，如「24」）">
-          <input type="text" class="st-sd__npc-note" placeholder="简介（可空，如「北境斥候队长」）">
-          <button type="button" class="st-sd__npc-add">添加</button>
-        </div>
-        <details class="st-sd__note"><summary>说明</summary><p>身份域（世界·时间线·身份）用来区分同名角色：前世「沈昭·将军」与今生「沈昭·医生」是两个独立实体。身体/心理/目标/秘密/承诺是人物当前状态（总结时快照更新，其中目标/秘密/承诺会注入正文让 AI 牢记，身体/心理只在面板显示）。好感与关系在下方「关系」里按 A→B 配对维护，两者不重复。</p></details>
         <div class="st-sd__pending"></div>
         <div class="st-sd__npc-list"></div>
+        <details class="st-sd__fold">
+          <summary>登记新人物</summary>
+          <div class="st-sd__add-row">
+            <input type="text" class="st-sd__npc-world" placeholder="世界/平行世界（可空）">
+            <input type="text" class="st-sd__npc-timeline" placeholder="时间线/前世今生（可空）">
+            <input type="text" class="st-sd__npc-identity" placeholder="身份/职业（可空）">
+          </div>
+          <div class="st-sd__add-row">
+            <input type="text" class="st-sd__npc-name" placeholder="姓名">
+            <input type="text" class="st-sd__npc-age" placeholder="年龄（可空，如「24」）">
+            <input type="text" class="st-sd__npc-note" placeholder="简介（可空，如「北境斥候队长」）">
+            <button type="button" class="st-sd__npc-add">添加</button>
+          </div>
+          <div class="st-sd__hint">身份域（世界 · 时间线 · 身份）用来区分同名角色：前世「沈昭 · 将军」与今生「沈昭 · 医生」是两个独立的人。身体 / 心理 / 目标 / 秘密 / 承诺是当前状态，总结时自动更新；其中目标、秘密、承诺会注入正文让 AI 牢记。</div>
+        </details>
 
-        <div class="st-sd__section-title">关系 / 好感</div>
-        <div class="st-sd__add-row">
-          <select class="st-sd__rel-a" title="人物A（谁对谁）"></select>
-          <select class="st-sd__rel-b" title="人物B"></select>
-          <input type="text" class="st-sd__rel-relation" placeholder="当前关系（如「暧昧」，可空）">
-          <button type="button" class="st-sd__rel-add">建立关系线</button>
-        </div>
-        <details class="st-sd__note"><summary>说明</summary><p>关系回答「现在是什么」，情感线回答「怎么变成现在这样」。人物从下拉里选（可区分同名角色，如「沈昭（现代·医生）」与「沈昭（前世·将军）」）。总结发现关系变化时自动追加到轨迹（历史只追加、不覆盖），可手动补记、删除。</p></details>
+        <div class="st-sd__sec"><b>02</b><h3>关系 · 好感</h3><i></i><span class="st-sd__rel-count"></span></div>
         <div class="st-sd__rel-list"></div>
+        <details class="st-sd__fold">
+          <summary>建立关系线</summary>
+          <div class="st-sd__add-row">
+            <select class="st-sd__rel-a" title="人物A（谁对谁）"></select>
+            <select class="st-sd__rel-b" title="人物B"></select>
+            <input type="text" class="st-sd__rel-relation" placeholder="当前关系（如「暧昧」，可空）">
+            <button type="button" class="st-sd__rel-add">建立</button>
+          </div>
+          <div class="st-sd__hint">关系回答「现在是什么」，下面的轨迹回答「怎么变成现在这样」。总结发现关系变化时自动追加到轨迹（只追加、不覆盖），也可以手动补记。</div>
+        </details>
 
-        <div class="st-sd__section-title">物品 · 日程</div>
+        <div class="st-sd__sec"><b>03</b><h3>物品 · 日程</h3><i></i><span class="st-sd__world-count"></span></div>
         <div class="st-sd__add-row">
           <select class="st-sd__world-cat">
             ${WORLD_CATS.map(c => `<option value="${c}">${c}</option>`).join('')}
@@ -6332,7 +6355,6 @@ function buildPanel() {
           <input type="text" class="st-sd__world-input" placeholder="如：一把生锈的匕首 / 三天后在城门口见面">
           <button type="button" class="st-sd__world-add">添加</button>
         </div>
-        <details class="st-sd__note"><summary>说明</summary><p>世界状态现在只放非人物信息（物品/日程），按类别分组，总结时自动快照更新。可手动添加/编辑/删除。</p></details>
         <div class="st-sd__world-list"></div>
       </div>
 
