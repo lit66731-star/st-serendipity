@@ -245,7 +245,7 @@
 }
 
 /* 次级操作：透明 + 细线 */
-.st-sd__export, .st-sd__read-chat, .st-sd__check-clear {
+.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear {
     border: 1px solid var(--sd-border-2);
     background: transparent;
  color: var(--sd-text-2) !important;
@@ -257,7 +257,7 @@
     box-sizing: border-box;
     transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover {
+.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__single-summary:hover, .st-sd__check-clear:hover {
     background: var(--sd-surface-2);
     border-color: var(--sd-border-2);
  color: var(--sd-text) !important;

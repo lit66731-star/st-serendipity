@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.5.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.5.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3802,6 +3802,49 @@ function openBlockModal(blockId) {
     overlay.find('.st-sd__floor-modal-body').html(b.text ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>' : '<div class="st-sd__floor-empty">暂无内容。</div>');
     overlay.show();
 }
+
+// 下一个还没摘要的楼层（最早的空档），供「补记单层」逐层补
+function nextUnsummarizedFloor() {
+    return summaryFloors().find(f => f.status === 'pending') || null;
+}
+
+// 补记单层：手动触发一次「单层摘要」，把下一个还没摘要的楼层用 API 总结成一条区间摘要写进 char history
+async function summarizeSingleFloor() {
+    activateCharacter();
+    if (isCompressing || isSummarizing) { toastr.info('正在生成摘要，请稍候…'); return; }
+    if (selected_group) { toastr.warning('群聊暂不支持单层补记'); return; }
+    if (!taskConfigured('incremental_digest')) { toastr.warning('请先在「模型」页给「摘要」任务配好模型'); return; }
+    const floor = nextUnsummarizedFloor();
+    if (!floor) { toastr.info('所有楼层都已摘要，无需补记'); return; }
+
+    const items = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system && x.i >= floor.first && x.i <= floor.last);
+    if (items.length < 2) { toastr.info('该层消息太少，无法补记'); return; }
+
+    isCompressing = true;
+    try {
+        const compBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('incremental_digest'));
+        const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
+        let summary;
+        if (chunks.length <= 1) {
+            summary = await compressChunkRetry(chunks[0] || '');
+        } else {
+            const parts = await runCompressPool(chunks.map(c => () => compressChunkRetry(c)), COMPRESS_CONCURRENCY);
+            summary = await compressChunkRetry(parts.join('\n\n'));
+        }
+        const from = floor.first + 1;
+        const to = floor.last + 1;
+        settings.charHistory.push({ id: uid(), at: Date.now(), from, to, text: summary, characterId: currentCharKey(), chatId: currentChatId() });
+        await saveSettingsImmediate();
+        updatePromptInjection();
+        renderSummaryStatus();
+        toastr.success('已补记第 ' + from + '–' + to + ' 楼摘要');
+    } catch (e) {
+        console.error('[Serendipity] 单层补记失败：', e);
+        toastr.error('单层补记失败：' + safeErrorText(e));
+    } finally {
+        isCompressing = false;
+    }
+}
 function closeFloorModal() {
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
     if (overlay.length) overlay.hide();
@@ -5717,6 +5760,7 @@ function buildPanel() {
         <div class="st-sd__summary-status"></div>
         <div class="st-sd__toolbar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
+          <button type="button" class="st-sd__single-summary" title="调用摘要 API，把下一个还没摘要的楼层补成一条摘要">补记单层</button>
         </div>
         <div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动追加进 char history（模型每轮当历史读）；正文不隐藏、不删除。点「读取」重新分楼层。</div>
       </div>
@@ -5998,6 +6042,8 @@ function bindPanelEvents() {
         renderSummaryStatus();
         toastr.success('已读取当前聊天，共分 ' + summaryFloors().length + ' 层');
     });
+    // 补记单层：调 API 给下一个未摘要的楼层单独补一条摘要
+    panel.find('.st-sd__single-summary').on('click', summarizeSingleFloor);
     // 点击楼层/区间/补记胶囊查看；弹窗关闭
     panel.on('click', '.st-sd__floor-pill', function () {
         const $t = $(this);
