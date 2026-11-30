@@ -1647,6 +1647,43 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
     border-radius: var(--sd-r);
 }
 
+/* 日记：线条勾勒书架 SVG（只描边、不填充） */
+.st-sd__diary-svg {
+    width: 100%;
+    max-width: 640px;
+    height: auto;
+    display: block;
+    color: var(--sd-text-2);
+}
+.st-sd__diary-svg line,
+.st-sd__diary-book-rect,
+.st-sd__diary-book-line {
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+.st-sd__diary-book { cursor: pointer; }
+.st-sd__diary-book:hover .st-sd__diary-book-rect { stroke-width: 2.5; }
+.st-sd__diary-book-label { fill: currentColor; font-size: 11px; }
+.st-sd__diary-empty { fill: currentColor; font-size: 13px; opacity: 0.55; }
+.st-sd__diary-modal-day { margin-left: 8px; color: var(--sd-text-2) !important; }
+.st-sd__diary-text {
+    margin: 0;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--sd-text) !important;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 12px 14px;
+    border: 1px solid var(--sd-border);
+    border-radius: var(--sd-r);
+    background: var(--sd-surface-2);
+}
+
 /* 「人物」页三块纵向堆叠：整页上下滚动翻阅，列表不抢占等分高度、不挤在一起 */
 .st-sd__pane[data-pane="people"] {
     overflow-y: auto;

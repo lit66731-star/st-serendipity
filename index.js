@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.5.5'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.6.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -366,6 +366,9 @@ function freshCharSettings() {
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
+        diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
+        diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
+        diaryPending: null,     // 待补的日记 { day, startIdx, endIdx }（生成失败时留着重试）
         roundsSinceSummary: 0,  // 距上次总结已过的轮数
         lastSummaryIndex: -1,   // 上次总结到的聊天消息下标（-1=尚未总结），用于跨轮总结窗口不丢剧情
         lastCommittedMessageKey: '', // 上次总结锁定的消息身份键（messageSig，重roll/删除后据此精确退回水位线，比下标更稳定）
@@ -412,7 +415,7 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'diary']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
@@ -2725,6 +2728,7 @@ async function summarizeLastRound() {
                 newStoryTime = settings.storyTime;
                 toastr.warning('总结把当前时间写成了「' + (proposed || '') + '」，比时间线已有的「' + (settings.storyTime || '') + '」更早，疑似倒退，已保持原时间', undefined, { timeOut: 8000 });
             }
+            const prevStoryDay = settings.storyDay; // 推进前的天数，供日记检测
             settings.storyTime = newStoryTime;
             if (axis && !backward) {
                 if (axis.day != null) settings.storyDay = axis.day;
@@ -2733,6 +2737,10 @@ async function summarizeLastRound() {
                 // 时间轴列表：叠加本段场景（第X天/年月日几时几分/地点/重要事情）；时间取【时间】里的具体时间
                 if (recollection) logTimeFix('时间轴事件「' + axis.event + '」看起来是回忆，没有记成第' + settings.storyDay + '天的当前场景');
                 else pushTimelineEntry(axis.day, newStoryTime, axis.location, axis.event, axis.period, sigBefore, lastIdx, srcSig);
+            }
+            // 日记：天数自然推进时，把刚结束的那天挂到待写队列
+            if (axis && !backward && axis.day != null && prevStoryDay != null && axis.day > prevStoryDay) {
+                scheduleDiaryOnDayAdvance(prevStoryDay, axis.day, sel[0].i);
             }
             // 世界状态：解析并按类别快照合并（「无」保留、「空」清空、有新内容替换）
             applyWorldState(extractWorldState(result), sigBefore, lastIdx, srcSig);
@@ -2770,6 +2778,7 @@ async function summarizeLastRound() {
             renderMemories();
             renderTimeAxis();
             renderPeople();
+            await processPendingDiary(); // 天数刚推进时，为刚结束的那天写日记（失败留待下轮重试，不阻断）
 
             // 弹窗提示：总结成功（板块B 已无晋级概念）；逐楼总结——还有未总结的轮就接着补
             const msg = '本轮记忆总结成功';
@@ -3888,6 +3897,143 @@ async function summarizeAllFloors() {
         isCompressing = false;
         updatePromptInjection();
         renderSummaryStatus();
+    }
+}
+
+// ---------------- 日记（跟随剧情时间） ----------------
+function diaryEntries() {
+    return (Array.isArray(settings.diary) ? settings.diary : []).slice().sort((a, b) => (a.day || 0) - (b.day || 0));
+}
+
+// 生成线条勾勒的书架 SVG：只描边、不填充；每本书 = 一条日记（第 X 天）
+function buildDiaryShelfSvg(entries) {
+    const W = 640, H = 360;
+    const padLeft = 28, padRight = 28;
+    const bookW = 30, gap = 7, shelfH = 72;
+    const shelfYs = [128, 244, 360];
+    const perShelf = Math.floor((W - padLeft - padRight + gap) / (bookW + gap));
+    const p = [];
+    // 书架外框 + 每层搁板（纯线条）
+    const left = 16, right = W - 16, bottom = shelfYs[shelfYs.length - 1];
+    p.push('<line x1="' + left + '" y1="16" x2="' + left + '" y2="' + bottom + '"/>');
+    p.push('<line x1="' + right + '" y1="16" x2="' + right + '" y2="' + bottom + '"/>');
+    p.push('<line x1="' + left + '" y1="' + bottom + '" x2="' + right + '" y2="' + bottom + '"/>');
+    for (const y of shelfYs) {
+        p.push('<line x1="' + left + '" y1="' + y + '" x2="' + right + '" y2="' + y + '"/>');
+    }
+    // 书（描边矩形 + 顶部标签第 X 天）
+    let bi = 0;
+    for (let s = 0; s < shelfYs.length && bi < entries.length; s++) {
+        const y = shelfYs[s];
+        for (let c = 0; c < perShelf && bi < entries.length; c++, bi++) {
+            const e = entries[bi];
+            const x = padLeft + c * (bookW + gap);
+            const h = shelfH - ((e.day || 0) % 3) * 6; // 高度微差，更自然
+            p.push(
+                '<g class="st-sd__diary-book" data-diary="' + e.id + '" role="button" tabindex="0">' +
+                '<rect x="' + x + '" y="' + (y - h) + '" width="' + bookW + '" height="' + h + '" rx="1.5" class="st-sd__diary-book-rect"/>' +
+                '<line x1="' + (x + 4) + '" y1="' + (y - h + 8) + '" x2="' + (x + bookW - 4) + '" y2="' + (y - h + 8) + '" class="st-sd__diary-book-line"/>' +
+                '<line x1="' + (x + 4) + '" y1="' + (y - h + 16) + '" x2="' + (x + bookW - 4) + '" y2="' + (y - h + 16) + '" class="st-sd__diary-book-line"/>' +
+                '<text x="' + (x + bookW / 2) + '" y="' + (y - h - 7) + '" text-anchor="middle" class="st-sd__diary-book-label">第' + e.day + '天</text>' +
+                '</g>'
+            );
+        }
+    }
+    if (!entries.length) {
+        p.push('<text x="' + (W / 2) + '" y="176" text-anchor="middle" class="st-sd__diary-empty">书架还空着 · 天数推进后会自动生成日记</text>');
+    }
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="st-sd__diary-svg" xmlns="http://www.w3.org/2000/svg">' + p.join('') + '</svg>';
+}
+
+function renderDiary() {
+    const el = $('#st-serendipity .st-sd__diary');
+    if (!el.length) return;
+    el.html(buildDiaryShelfSvg(diaryEntries()));
+}
+
+function openDiaryModal(diaryId) {
+    const overlay = $('#st-serendipity .st-sd__diary-overlay');
+    if (!overlay.length) return;
+    const d = (Array.isArray(settings.diary) ? settings.diary : []).find(x => x.id === diaryId);
+    if (!d) return;
+    overlay.find('.st-sd__diary-modal-day').text('第 ' + (d.day != null ? d.day : '?') + ' 天');
+    overlay.find('.st-sd__diary-modal-body').html(d.text ? '<pre class="st-sd__diary-text">' + escapeHtml(d.text) + '</pre>' : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
+    overlay.show();
+}
+function closeDiaryModal() {
+    const overlay = $('#st-serendipity .st-sd__diary-overlay');
+    if (overlay.length) overlay.hide();
+}
+
+// 调摘要 API 把一天内容写成一条叙事日记（带重试）
+async function diaryChunk(text) {
+    const systemPrompt = [
+        '你是剧情记录助手。请把下面这一天发生的剧情写成一条日记。',
+        '要求：',
+        '1. 只输出日记正文，不要任何解释、客套、序号或标记，也不要重复写「第 X 天」标题。',
+        '2. 用第三人称叙述，按时间先后，详细记录这一天发生的关键事件、对话要点、人物动作与情绪、关系变化、约定/伏笔、地点/物品等。',
+        '3. 语言自然、连贯，像一篇真正的日记。',
+    ].join('\n');
+    let lastErr;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+        try {
+            const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+            const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+            if (!out) throw new Error('日记生成返回空内容');
+            return out;
+        } catch (e) {
+            lastErr = e;
+            const msg = String(e && e.message ? e.message : e);
+            const rateLimited = /429|rate.?limit|rate_limit_exceeded|频繁|过于频繁/i.test(msg);
+            console.warn('[Serendipity] 日记生成第 ' + attempt + ' 次失败' + (rateLimited ? '（限流）' : '') + '：', e);
+            if (attempt < 5) {
+                const delay = rateLimited ? 8000 * attempt : 1500 * attempt;
+                await new Promise(r => setTimeout(r, delay));
+            }
+        }
+    }
+    throw lastErr;
+}
+
+// 把 [startIdx, endIdx] 的消息总结成一条日记正文；内容太少返回 null
+async function generateDiaryEntry(day, startIdx, endIdx) {
+    const items = chat.slice(startIdx, endIdx + 1).map((m, i) => ({ m, i: i + startIdx }))
+        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    if (items.length < 2) return null;
+    const compBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('incremental_digest'));
+    const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
+    if (chunks.length <= 1) return diaryChunk(chunks[0] || '');
+    const parts = await runCompressPool(chunks.map(c => () => diaryChunk(c)), COMPRESS_CONCURRENCY);
+    return diaryChunk(parts.join('\n\n'));
+}
+
+// 天数推进时：把刚结束的那天挂到待写日记队列
+function scheduleDiaryOnDayAdvance(prevDay, newDay, roundFirstIdx) {
+    if (prevDay == null || newDay == null || newDay <= prevDay) return;
+    const startIdx = (typeof settings.diaryDayStartIdx === 'number' && settings.diaryDayStartIdx >= 0)
+        ? settings.diaryDayStartIdx : 0;
+    const endIdx = roundFirstIdx - 1;
+    settings.diaryDayStartIdx = roundFirstIdx; // 新的一天从本轮开始
+    if (endIdx < startIdx) return; // 这天没有内容，不写
+    settings.diaryPending = { day: prevDay, startIdx, endIdx };
+}
+
+// 生成待写的日记（含上次失败重试）；成功写进 settings.diary 并落盘
+async function processPendingDiary() {
+    if (!settings || !settings.diaryPending) return;
+    const p = settings.diaryPending;
+    try {
+        const text = await generateDiaryEntry(p.day, p.startIdx, p.endIdx);
+        if (text) {
+            settings.diary.push({ id: uid(), day: p.day, text, at: Date.now() });
+            toastr.info('已为第 ' + p.day + ' 天写了一条日记');
+        }
+        settings.diaryPending = null;
+        await saveSettingsImmediate();
+        renderDiary();
+    } catch (e) {
+        // 保留 diaryPending，下一轮重试；不阻断总结
+        console.error('[Serendipity] 日记生成失败（第 ' + p.day + ' 天，稍后重试）：', e);
     }
 }
 function closeFloorModal() {
@@ -5759,6 +5905,7 @@ function buildPanel() {
         <button type="button" class="st-sd__tab is-active" data-tab="model">模型</button>
         <button type="button" class="st-sd__tab" data-tab="memory">记忆</button>
         <button type="button" class="st-sd__tab" data-tab="summary">摘要</button>
+        <button type="button" class="st-sd__tab" data-tab="diary">日记</button>
         <button type="button" class="st-sd__tab" data-tab="recall">向量召回</button>
         <button type="button" class="st-sd__tab" data-tab="censor">屏蔽词</button>
         <button type="button" class="st-sd__tab" data-tab="instruct">指令</button>
@@ -5808,6 +5955,11 @@ function buildPanel() {
           <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记</button>
         </div>
         <div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动追加进 char history（模型每轮当历史读）；正文不隐藏、不删除。点「读取」重新分楼层。</div>
+      </div>
+
+      <div class="st-sd__pane" data-pane="diary" style="display:none">
+        <div class="st-sd__diary"></div>
+        <div class="st-sd__hint">日记跟随剧情时间：每过一天（第 X 天 → 第 X+1 天）自动为刚过去的那天写一条叙事日记。点书架上的书查看；SVG 线条勾勒、无填充色。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="recall" style="display:none">
@@ -6028,6 +6180,15 @@ function buildPanel() {
           </div>
         </div>
       </div>
+      <div class="st-sd__modal-overlay st-sd__diary-overlay" style="display:none">
+        <div class="st-sd__modal st-sd__diary-modal">
+          <div class="st-sd__modal-title">日记<span class="st-sd__diary-modal-day"></span></div>
+          <div class="st-sd__diary-modal-body"></div>
+          <div class="st-sd__modal-actions">
+            <button type="button" class="st-sd__modal-cancel">关闭</button>
+          </div>
+        </div>
+      </div>
     </div>`;
     $('body').append(html);
     bindPanelEvents();
@@ -6079,6 +6240,7 @@ function bindPanelEvents() {
         if (name === 'recall') renderRecall();
         else if (name === 'model') showModelView('overview');
         else if (name === 'summary') renderSummaryStatus();
+        else if (name === 'diary') renderDiary();
     });
 
     // 读取：读当前页聊天记录，重新计算摘要状态
@@ -6097,6 +6259,12 @@ function bindPanelEvents() {
     });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
+    // 日记：点书架上的书打开弹窗；弹窗关闭
+    panel.on('click', '.st-sd__diary-book', function () {
+        openDiaryModal(String($(this).data('diary')));
+    });
+    panel.on('click', '.st-sd__diary-overlay .st-sd__modal-cancel', closeDiaryModal);
+    panel.on('click', '.st-sd__diary-overlay', function (e) { if (e.target === this) closeDiaryModal(); });
     // 模型选择弹窗：点模型即绑定到当前任务
     panel.on('click', '.st-sd__model-item', function () {
         const overlay = $('#st-serendipity .st-sd__model-overlay');
