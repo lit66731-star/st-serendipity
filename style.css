@@ -1608,6 +1608,27 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 }
 .st-sd__section-title:first-child { margin-top: 0; }
 
+/* 摘要状态概览（已录入/未摘要/失败/未录入） */
+.st-sd__summary-status { margin-bottom: 4px; }
+.st-sd__status-grid { display: flex; gap: 8px; flex-wrap: wrap; }
+.st-sd__status-item {
+    flex: 1 1 0;
+    min-width: 68px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 6px;
+    border: 1px solid var(--sd-border);
+    border-radius: var(--sd-r);
+    background: var(--sd-surface);
+}
+.st-sd__status-num { font-size: 18px; font-weight: 700; line-height: 1.2; color: var(--sd-text); }
+.st-sd__status-txt { font-size: 12px; color: var(--sd-text-2); margin-top: 3px; }
+.st-sd__status-item.is-done .st-sd__status-num { color: var(--sd-ok); }
+.st-sd__status-item.is-fail .st-sd__status-num { color: var(--sd-danger); }
+.st-sd__status-item.is-skip .st-sd__status-num { color: var(--sd-warn); }
+.st-sd__status-item.is-pending .st-sd__status-num { color: var(--sd-accent-deep); }
+
 /* 「人物」页三块纵向堆叠：整页上下滚动翻阅，列表不抢占等分高度、不挤在一起 */
 .st-sd__pane[data-pane="people"] {
     overflow-y: auto;

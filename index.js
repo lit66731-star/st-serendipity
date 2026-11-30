@@ -24,7 +24,7 @@ import { oai_settings } from '../../../openai.js';
 import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.7'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.4.8'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -357,6 +357,8 @@ function freshCharSettings() {
         },
         compressKeep: 20,       // 生成摘要时保留最近多少条消息不纳入摘要（留给正文上下文）
         compressBackupDownload: false, // 生成摘要后是否自动下载 JSON 备份文件（默认关：全文已在面板归档可回看，旧楼层也已隐藏可 /unhide 恢复，手机上下载易导致页面跳走）
+        autoCompress: true,     // 每 N 楼自动区间总结开关（默认开；N=autoCompressEvery）
+        autoCompressEvery: 100, // 距上次区间总结每新增 N 条未压缩正文就自动触发一次区间总结
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
         roundsSinceSummary: 0,  // 距上次总结已过的轮数
@@ -624,6 +626,8 @@ function normalizeCharSettings(cs) {
     }));
     cs.compressKeep = (Number(cs.compressKeep) >= 2 && Number(cs.compressKeep) <= 200) ? Math.floor(Number(cs.compressKeep)) : 20;
     if (cs.compressBackupDownload === undefined) cs.compressBackupDownload = false;
+    if (cs.autoCompress === undefined) cs.autoCompress = true;
+    cs.autoCompressEvery = (Number(cs.autoCompressEvery) >= 10 && Number(cs.autoCompressEvery) <= 10000) ? Math.floor(Number(cs.autoCompressEvery)) : 100;
     if (typeof cs.storyTime !== 'string') cs.storyTime = '';
     if (cs.storyDay === undefined || cs.storyDay === null || isNaN(cs.storyDay)) cs.storyDay = null;
     else cs.storyDay = Number(cs.storyDay);
@@ -2996,6 +3000,38 @@ async function runCompressPool(tasks, concurrency) {
 }
 
 // 生成剧情摘要：把旧消息分段总结成摘要，原文先归档（面板全文 + 备份下载），再隐藏旧楼层（不删）、在旧楼层后注入摘要替身（世界书另存关键词摘要）
+// 距上次区间总结以来、尚未被压缩隐藏的旧正文条数（不含开场白第0条、不含已隐藏/系统消息）
+function pendingCompressCount() {
+    if (!Array.isArray(chat) || !chat.length) return 0;
+    const keep = Math.max(2, Math.min(200, Math.floor(Number(settings.compressKeep) || COMPRESS_KEEP_DEFAULT)));
+    const oldCount = chat.length - keep;
+    if (oldCount < 2) return 0;
+    let compressStart = 1;
+    const lastKey = settings.lastCompressToKey;
+    if (typeof lastKey === 'string' && lastKey) {
+        for (let i = oldCount - 1; i >= 1; i--) {
+            if (messageSig(chat[i]) === lastKey) { compressStart = i + 1; break; }
+        }
+    }
+    let count = 0;
+    for (let i = compressStart; i < oldCount; i++) {
+        const m = chat[i];
+        if (m && typeof m.mes === 'string' && m.mes.trim() && !m.is_system) count++;
+    }
+    return count;
+}
+
+// 每 N 楼自动区间总结：静默判断是否到了触发点，到了就复用现有的区间总结（隐藏正文 + 摘要替身 + 原文归档）
+function maybeAutoCompress() {
+    if (!settings || settings.autoCompress === false) return;
+    if (!taskConfigured('incremental_digest')) return; // 没配「摘要」模型就静默跳过，不打扰
+    if (isCompressing || isSummarizing) return;        // 压缩/总结进行中，跳过本轮，下一轮再试
+    if (selected_group) return;                        // 群聊暂不支持
+    const every = Math.max(10, Math.floor(Number(settings.autoCompressEvery) || 100));
+    if (pendingCompressCount() < every) return;
+    compressChatHistory();
+}
+
 async function compressChatHistory() {
     activateCharacter();
     if (isCompressing) { toastr.info('正在生成摘要，请稍候…'); return; }
@@ -3737,9 +3773,49 @@ function renderStoryTime() {
         <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
 }
 
+// 摘要状态概览：按楼层统计「已录入 / 未摘要 / 失败 / 未录入」四类
+function computeSummaryStatus() {
+    if (!settings) return { done: 0, pending: 0, failed: 0, unrecorded: 0 };
+    const boundary = summaryBoundaryIndex();
+    let done = 0, pending = 0;
+    if (Array.isArray(chat)) {
+        chat.forEach((m, i) => {
+            if (!m || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
+            if (i >= boundary) pending++; else done++;
+        });
+    }
+    let failed = 0, unrecorded = 0;
+    const txs = Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions : [];
+    for (const t of txs) {
+        if (!t || t.status !== 'failed_retryable') continue;
+        const n = Math.max(0, Math.floor(Number(t.count) || 0));
+        if (/^空响应/.test(String(t.error || ''))) unrecorded += n;
+        else failed += n;
+    }
+    return { done, pending, failed, unrecorded };
+}
+
+function renderSummaryStatus() {
+    const el = $('#st-serendipity .st-sd__summary-status');
+    if (!el.length) return;
+    const s = computeSummaryStatus();
+    const item = (num, label, cls) => '<div class="st-sd__status-item ' + cls + '"><span class="st-sd__status-num">' + num + '</span><span class="st-sd__status-txt">' + label + '</span></div>';
+    el.html(
+        '<div class="st-sd__section-title">摘要状态（按楼层）</div>' +
+        '<div class="st-sd__status-grid">' +
+        item(s.done, '已录入', 'is-done') +
+        item(s.pending, '未摘要', 'is-pending') +
+        item(s.failed, '失败', 'is-fail') +
+        item(s.unrecorded, '未录入', 'is-skip') +
+        '</div>' +
+        '<div class="st-sd__hint">已录入＝已总结并写入记忆；未摘要＝尚未总结；失败／未录入＝最近待重试（会自动补上，属未摘要的一部分）。</div>'
+    );
+}
+
 function renderMemories() {
     const list = $('#st-serendipity .st-sd__memory-list');
     if (!list.length) return;
+    renderSummaryStatus();
 
     $('#st-serendipity .st-sd__mem-toggle').prop('checked', !!settings.memoryEnabled);
     renderStoryTime();
@@ -5651,6 +5727,7 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="memory" style="display:none">
         <div class="st-sd__story-time"></div>
+        <div class="st-sd__summary-status"></div>
         <div class="st-sd__toolbar">
           <span class="st-sd__label">自动记忆</span>
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__mem-toggle"><span class="st-sd__switch-slider"></span></label>
@@ -7376,6 +7453,7 @@ jQuery(async () => {
                     toastr.info('已达到自动记忆总结触发条件，请在 Serendipity 模型页为「记忆总结」任务绑定提供方与模型', undefined, { timeOut: 8000 });
                 }
             }
+            maybeAutoCompress(); // 每100楼自动区间总结：总结若已同步置 isSummarizing 会自动跳过，总结没跑或已跑完才触发
         }, 200);
     });
     // 语义召回：在每次生成组装提示词之前执行（酒馆会等这个事件的处理函数跑完），用的是这一轮刚发出的消息
