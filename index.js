@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.5.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.5.3'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3834,6 +3834,9 @@ async function summarizeSingleFloor() {
         const from = floor.first + 1;
         const to = floor.last + 1;
         settings.charHistory.push({ id: uid(), at: Date.now(), from, to, text: summary, characterId: currentCharKey(), chatId: currentChatId() });
+        // 推进压缩游标到本层最后一条消息：自动区间摘要会跳过已单层补过的楼层，不重复总结
+        const lastSig = messageSig(chat[floor.last]);
+        if (lastSig && lastSig !== '||0') settings.lastCompressToKey = lastSig;
         await saveSettingsImmediate();
         updatePromptInjection();
         renderSummaryStatus();
