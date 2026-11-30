@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.9'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.4.10'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -2816,10 +2816,10 @@ async function summarizeLastRound() {
 }
 
 // ---------------- 手动楼层区间总结 ----------------
-// 把一段历史楼层（第 startFloor 楼 ~ 第 endFloor 楼，1 起算）手动总结成记忆，注入记忆面板。
+// 把一段历史楼层按「一轮 = 一条用户消息 + 其后连续角色回复」逐组总结成记忆（楼层摘要引擎）。
 // 不推进自动总结游标（lastSummaryIndex）、不改当前剧情时间锚点（settings.storyTime/storyDay），
 // 只往 settings.permanentMemories 追加条目（永久记忆只叠加，不合并不清空）。
-// mode: 'per-round' = 每轮一条（用户+角色一轮一组，逐条总结）；'whole' = 整段一条（整段合成一条）。
+// 注：区间总结的手动入口（起/止楼 + 选模式弹窗）已移除；本引擎保留给「立即总结」逐楼补全复用。
 
 // 把选中的索引化消息按「一轮 = 一条用户消息 + 其后连续角色回复」切组；首条若是角色消息单独成组。
 function groupIntoRounds(indexed) {
@@ -2927,19 +2927,6 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
     } finally {
         isSummarizing = false;
     }
-}
-
-// 弹出「选总结方式」弹窗：每轮一条 vs 整段一条，各带优劣势说明
-function openRangeModeModal(startFloor, endFloor) {
-    const overlay = $('#st-serendipity .st-sd__range-overlay');
-    if (!overlay.length) return;
-    overlay.find('.st-sd__modal-range').text('（第 ' + startFloor + ' 楼 ~ 第 ' + endFloor + ' 楼）');
-    overlay.data('range', { start: startFloor, end: endFloor });
-    overlay.show();
-}
-function closeRangeModeModal() {
-    const overlay = $('#st-serendipity .st-sd__range-overlay');
-    if (overlay.length) { overlay.hide(); overlay.removeData('range'); }
 }
 
 // ---------------- 压缩聊天历史（手动按钮：超长聊天救急） ----------------
@@ -3884,11 +3871,6 @@ function renderMemories() {
     if (everyInput.length) everyInput.val(settings.summarizeEvery || 1);
     const summaryMaxInput = $('#st-serendipity .st-sd__summary-max-input');
     if (summaryMaxInput.length) summaryMaxInput.val(settings.summaryTranscriptMax || SUMMARY_TRANSCRIPT_MAX);
-    // 楼层区间总结：只在空着时给默认值（起=1 楼，止=当前总楼层），不覆盖用户已填的区间
-    const rangeStart = $('#st-serendipity .st-sd__range-start');
-    const rangeEnd = $('#st-serendipity .st-sd__range-end');
-    if (rangeStart.length && !String(rangeStart.val() || '').trim()) rangeStart.val(1);
-    if (rangeEnd.length && !String(rangeEnd.val() || '').trim()) rangeEnd.val(Array.isArray(chat) ? chat.length : '');
 
     const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
     if (!mems.length) {
@@ -5785,14 +5767,6 @@ function buildPanel() {
           <input type="number" class="st-sd__summary-max-input" min="2000" max="200000" step="1000" title="单次总结发给模型的对话字数上限；开场白和最新两条一定保留，超出的中间部分会被省略，可按你模型的上下文大小调整">
           <span class="st-sd__label">字</span>
         </div>
-        <div class="st-sd__range-row">
-          <span class="st-sd__label">楼层区间总结：第</span>
-          <input type="number" class="st-sd__range-input st-sd__range-start" min="1" placeholder="起" title="从第几楼开始总结（1=第一楼）">
-          <span class="st-sd__label">楼 到 第</span>
-          <input type="number" class="st-sd__range-input st-sd__range-end" min="1" placeholder="止" title="到第几楼结束（含），最大为当前聊天总楼层数">
-          <span class="st-sd__label">楼</span>
-          <button type="button" class="st-sd__range-summarize">总结这段</button>
-        </div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__note-input" placeholder="手动补记一条记忆（立刻记下某个设定/事件，不等自动总结）">
           <button type="button" class="st-sd__add-note">补记</button>
@@ -6036,27 +6010,6 @@ function buildPanel() {
         <div class="st-sd__mview" data-mview-pane="budget" style="display:none"></div>
         <div class="st-sd__mview" data-mview-pane="logs" style="display:none"></div>
       </div>
-      <div class="st-sd__modal-overlay st-sd__range-overlay" style="display:none">
-        <div class="st-sd__modal">
-          <div class="st-sd__modal-title">楼层区间总结<span class="st-sd__modal-range"></span></div>
-          <div class="st-sd__modal-desc">这段对话怎么总结？两种方式都会把结果注入「记忆面板」，每段叠加成一条永久记忆、永不删除。</div>
-          <button type="button" class="st-sd__mode-opt" data-range-mode="per-round">
-            <span class="st-sd__mode-opt-title">每轮一条</span>
-            <span class="st-sd__mode-opt-sub">适合逐轮补漏、精读</span>
-            <span class="st-sd__mode-opt-pro">优点：每条记忆对应一轮对话，时间/地点/事件分得清，后续检索更准；某轮失败不影响其他轮。</span>
-            <span class="st-sd__mode-opt-con">缺点：轮数 = 模型调用次数，慢、费 token。</span>
-          </button>
-          <button type="button" class="st-sd__mode-opt" data-range-mode="whole">
-            <span class="st-sd__mode-opt-title">整段一条</span>
-            <span class="st-sd__mode-opt-sub">适合快速补一大段区间</span>
-            <span class="st-sd__mode-opt-pro">优点：只调一次模型，快、省 token。</span>
-            <span class="st-sd__mode-opt-con">缺点：整段合并成一条，细节会被压缩，时间/事件不如逐条清晰。</span>
-          </button>
-          <div class="st-sd__modal-actions">
-            <button type="button" class="st-sd__modal-cancel">取消</button>
-          </div>
-        </div>
-      </div>
       <div class="st-sd__modal-overlay st-sd__model-overlay" style="display:none">
         <div class="st-sd__modal st-sd__model-modal">
           <div class="st-sd__modal-title">选择模型<span class="st-sd__model-modal-sub"></span></div>
@@ -6124,24 +6077,6 @@ function bindPanelEvents() {
         if (!taskConfigured('memory_summary')) { toastr.warning('请先给「记忆总结」任务配好模型（模型页 → API 提供方，不回退聊天 API）'); return; }
         summarizeLastRound();
     });
-    // 楼层区间总结：先弹窗选「每轮一条 / 整段一条」，再按所选方式总结
-    panel.find('.st-sd__range-summarize').on('click', () => {
-        if (!taskConfigured('memory_summary')) { toastr.warning('请先给「记忆总结」任务配好模型（模型页 → API 提供方，不回退聊天 API）'); return; }
-        const total = Array.isArray(chat) ? chat.length : 0;
-        const start = parseInt(panel.find('.st-sd__range-start').val(), 10);
-        const end = parseInt(panel.find('.st-sd__range-end').val(), 10);
-        if (isNaN(start) || isNaN(end) || start < 1 || end < start || end > total) { toastr.warning('请填写正确的楼层区间（1 到 ' + total + ' 楼）'); return; }
-        openRangeModeModal(start, end);
-    });
-    panel.on('click', '.st-sd__mode-opt', function () {
-        const mode = String($(this).data('range-mode'));
-        const range = $('#st-serendipity .st-sd__range-overlay').data('range');
-        closeRangeModeModal();
-        if (!range || (mode !== 'per-round' && mode !== 'whole')) return;
-        summarizeManualRange(range.start, range.end, mode);
-    });
-    panel.on('click', '.st-sd__range-overlay .st-sd__modal-cancel', closeRangeModeModal);
-    panel.on('click', '.st-sd__range-overlay', function (e) { if (e.target === this) closeRangeModeModal(); });
     // 模型选择弹窗：点模型即绑定到当前任务
     panel.on('click', '.st-sd__model-item', function () {
         const overlay = $('#st-serendipity .st-sd__model-overlay');
