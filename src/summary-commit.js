@@ -5,7 +5,10 @@
 // 重试不再重复写入，只补提交游标。
 export function hasMemoryForSource(settings, sigBefore) {
     if (!settings) return false;
-    // 优先永久记忆档；旧档（迁移前）兜底，兼容旧数据
+    // 新：轻量「已总结来源」标记（停止收集永久记忆后，用它做幂等恢复，不存正文）；
+    // 旧：永久记忆档兜底，再兜底 memories（迁移前）兼容旧数据。
+    const markers = Array.isArray(settings.summarizedSources) ? settings.summarizedSources : [];
+    if (markers.indexOf(sigBefore) >= 0) return true;
     const list = Array.isArray(settings.permanentMemories) ? settings.permanentMemories
         : (Array.isArray(settings.memories) ? settings.memories : []);
     return list.some(m => m && m.src === sigBefore);

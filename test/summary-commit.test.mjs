@@ -100,4 +100,18 @@ await t('重新打开聊天恢复：识别已持久化记忆并补提交游标',
     assert.equal(disk.lastSummaryIndex, 5);
 });
 
+// 5) 停止收集永久记忆后：用轻量标记 summarizedSources 做幂等恢复，兼容旧档兜底
+await t('summarizedSources 标记幂等 + 旧档兜底', async () => {
+    const s = mkSettings();
+    s.summarizedSources = ['sig-new'];
+    assert.equal(hasMemoryForSource(s, 'sig-new'), true, '轻量标记命中');
+    assert.equal(hasMemoryForSource(s, 'sig-old'), false, '无标记不误判');
+    const s2 = mkSettings();
+    s2.permanentMemories = [{ id: 'p1', src: 'sig-perm', text: 'x' }];
+    assert.equal(hasMemoryForSource(s2, 'sig-perm'), true, '永久记忆旧档兜底命中');
+    const s3 = mkSettings();
+    s3.memories = [{ id: 'm1', src: 'sig-mem', text: 'x' }];
+    assert.equal(hasMemoryForSource(s3, 'sig-mem'), true, 'memories 旧档兜底命中');
+});
+
 console.log('全部通过：' + passed + ' 项');

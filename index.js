@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.11'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.5.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -346,6 +346,7 @@ function freshCharSettings() {
         longMemories: [],       // 旧档：长期记忆——已并入 permanentMemories，仅迁移兼容保留
         permanentMemories: [],  // 永久记忆（唯一记忆档）：每轮总结叠加、永不删除；含 时间/地点/事件/衣着/物品(使用与否)/重大事件/纪念日/权重(S/A/B)
         permanentMigrated: false, // 是否已把旧 短期/长期 迁移进 permanentMemories（一次性，防重复迁移）
+        summarizedSources: [],  // 已总结的消息来源键（messageSig）：停止收集永久记忆后，用这个轻量标记做幂等恢复（T002），不存正文
         memoryEnabled: true,    // 自动记忆开关
         summarizeEvery: 1,      // 每 N 轮总结一次（1=每轮都总结）
         summaryTranscriptMax: 24000, // 单次总结发给模型的对话字数上限（开场白与最新两条一定保留，中间超出的省略；可在「记忆」页按模型上下文调整）
@@ -361,9 +362,10 @@ function freshCharSettings() {
         compressKeep: 20,       // 生成摘要时保留最近多少条消息不纳入摘要（留给正文上下文）
         compressBackupDownload: false, // 生成摘要后是否自动下载 JSON 备份文件（默认关：全文已在面板归档可回看，旧楼层也已隐藏可 /unhide 恢复，手机上下载易导致页面跳走）
         autoCompress: true,     // 每 N 楼自动区间总结开关（默认开；N=autoCompressEvery）
-        autoCompressEvery: 100, // 距上次区间总结每新增 N 条未压缩正文就自动触发一次区间总结
+        autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
+        charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
         roundsSinceSummary: 0,  // 距上次总结已过的轮数
         lastSummaryIndex: -1,   // 上次总结到的聊天消息下标（-1=尚未总结），用于跨轮总结窗口不丢剧情
         lastCommittedMessageKey: '', // 上次总结锁定的消息身份键（messageSig，重roll/删除后据此精确退回水位线，比下标更稳定）
@@ -410,7 +412,7 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'permanentMemories', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
@@ -2678,6 +2680,7 @@ async function summarizeLastRound() {
                     onSaveFailed: (phase, e) => console.warn('[Serendipity] 游标补提交保存失败：', e),
                 });
                 settleSummaryTx(summaryTx, commit.committed ? 'committed' : 'failed_retryable', commit.committed ? '' : '游标补提交失败');
+                if (commit.committed) settings.summarizedSources = []; // 游标已推进，标记冗余，清空防无限增长
                 updatePromptInjection();
                 renderMemories();
                 renderTimeAxis();
@@ -2743,30 +2746,12 @@ async function summarizeLastRound() {
                 if (infos.length) mergeEntityInfos(infos, sigBefore, lastIdx, srcSig);
                 else registerEntities(extractPresentChars(result), sigBefore, lastIdx, srcSig);
             }
-            // 记忆正文去掉【时间轴】【世界状态】【关系变化】【人物档案】【剧情线】行（结构化数据已单独存，正文保持干净）
-            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').trim();
-            // 只追加，绝不覆盖或删除已有记忆
-            const newMemId = uid();
+            // 已停止收集永久记忆：本轮只做结构化提取（时间轴/世界状态/关系/剧情线/人物实体/一致性检查）。
+            // 用轻量标记 summarizedSources 记录「本批来源已处理」，供 commitSummary 幂等恢复（T002），不存正文。
             settings.summaryVersion = (settings.summaryVersion || 0) + 1; // 摘要版本 +1，随记录存，便于追溯
-            const meta = summaryMeta(sel, result, 'memory_summary'); // 来源键/内容签名/模型/token 元数据（summary_structure）
-            const importance = extractImportance(result);
-            settings.permanentMemories.push({
-                id: newMemId, time: Date.now(), src: sigBefore, srcIdx: lastIdx, srcSig,
-                storyTime: newStoryTime, storyDay: settings.storyDay, storyPeriod: settings.storyPeriod, storyLocation: settings.storyLocation,
-                importance, entityRef: inferMemoryEntity(memoryText), text: memoryText,
-                // 板块B 新字段：地点/事件/衣着/物品(使用与否)/重大事件/纪念日/权重
-                day: settings.storyDay, period: settings.storyPeriod, location: settings.storyLocation, event: memoryText,
-                clothing: extractClothing(result), items: extractItems(result),
-                isMajorEvent: importance === 'S', anniversary: extractAnniversary(result), tier: 'permanent',
-                sourceMessageKeys: meta.sourceMessageKeys, sourceSignature: meta.sourceSignature,
-                summaryVersion: settings.summaryVersion, modelId: meta.modelId,
-                inputTokenCount: meta.inputTokenCount, outputTokenCount: meta.outputTokenCount,
-                status: 'committed', characterId: currentCharKey(), chatId: currentChatId(), createdAt: Date.now(),
-            });
-            if (jump && settings.pendingJump) settings.pendingJump.memIds.push(newMemId);
+            settings.summarizedSources.push(sigBefore);
             // T002：游标提交移到「数据确认落盘之后」（见下方 commitSummary 两段式提交），
             // 避免保存失败却已把本批消息标记为已完成。
-            promoteMemories(); // 板块B 已废弃：永久记忆只叠加不合并
             if (settings.autoFixTime) repairTimeData();
             // T002：两段式提交——先落盘数据（游标保持旧值），确认成功后才推进游标并二次落盘；
             // 任何一段失败都不把本批消息标记为已完成（游标不推进），下次重试靠 hasMemoryForSource 幂等跳过重复写入。
@@ -2779,6 +2764,7 @@ async function summarizeLastRound() {
                 onSaveFailed: (phase, e) => console.warn('[Serendipity] ' + (phase === 'data' ? '记忆保存失败' : '游标提交保存失败') + '：', e),
             });
             settleSummaryTx(summaryTx, commit.committed ? 'committed' : 'failed_retryable', commit.committed ? '' : (commit.phase === 'data_save_failed' ? '保存失败' : '游标提交失败'));
+            if (commit.committed) settings.summarizedSources = []; // 游标已推进，标记冗余，清空防无限增长
             refreshLocalChecks(); // 先重算本地时间冲突，再注入正文，保证本轮就提醒模型
             updatePromptInjection();
             renderMemories();
@@ -3024,8 +3010,8 @@ async function runCompressPool(tasks, concurrency) {
     return results;
 }
 
-// 生成剧情摘要：把旧消息分段总结成摘要，原文先归档（面板全文 + 备份下载），再隐藏旧楼层（不删）、在旧楼层后注入摘要替身（世界书另存关键词摘要）
-// 距上次区间总结以来、尚未被压缩隐藏的旧正文条数（不含开场白第0条、不含已隐藏/系统消息）
+// 生成剧情摘要：把旧楼层分段总结成一段详细区间摘要，追加进 charHistory（正文不隐藏、不归档、不写世界书）。
+// 距上次区间总结以来、尚未被总结的旧「楼层」数（一层 = 用户+角色一轮，开场白并进第一轮；不含第0条开场白、不含系统消息）
 function pendingCompressCount() {
     if (!Array.isArray(chat) || !chat.length) return 0;
     const keep = Math.max(2, Math.min(200, Math.floor(Number(settings.compressKeep) || COMPRESS_KEEP_DEFAULT)));
@@ -3038,15 +3024,12 @@ function pendingCompressCount() {
             if (messageSig(chat[i]) === lastKey) { compressStart = i + 1; break; }
         }
     }
-    let count = 0;
-    for (let i = compressStart; i < oldCount; i++) {
-        const m = chat[i];
-        if (m && typeof m.mes === 'string' && m.mes.trim() && !m.is_system) count++;
-    }
-    return count;
+    const indexed = chat.slice(compressStart, oldCount).map((m, i) => ({ m, i: i + compressStart }))
+        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    return groupIntoRounds(indexed).length;
 }
 
-// 每 N 楼自动区间总结：静默判断是否到了触发点，到了就复用现有的区间总结（隐藏正文 + 摘要替身 + 原文归档）
+// 每 N 层自动区间摘要：静默判断是否到了触发点，到了就生成一段详细区间摘要写进 char history（正文不隐藏）
 function maybeAutoCompress() {
     if (!settings || settings.autoCompress === false) return;
     if (!taskConfigured('incremental_digest')) return; // 没配「摘要」模型就静默跳过，不打扰
@@ -3117,117 +3100,35 @@ async function compressChatHistory() {
         }
         const summary = summaries[0];
 
-        // 楼层范围（首楼编号从 1 起，跳过第 0 条开场白）：from/to 取本次实际归档的首尾楼层
+        // 楼层范围（首楼编号从 1 起，跳过第 0 条开场白）：from/to 取本次实际总结的首尾楼层
         const from = indexedOld[0].i + 1;
         const to = indexedOld[indexedOld.length - 1].i + 1;
 
-        // 原文全文（归档用）：把这次要隐藏的旧消息原样拼成一段，附上楼层与说话人
-        const raw = indexedOld.map(x =>
-            '【第' + (x.i + 1) + '楼】' + (x.m.is_system ? '系统' : (x.m.name || (x.m.is_user ? '用户' : '角色'))) + '：' + x.m.mes.trim()
-        ).join('\n\n');
-
-        // 可选：自动下载一份 JSON 备份文件（默认关，手机 WebView 下载易把页面跳走；
-        // 全文本就存在面板归档里可展开回看，旧楼层也已隐藏可 /unhide 恢复）
-        if (settings.compressBackupDownload) {
-            downloadText(
-                'serendipity-compress-backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json',
-                JSON.stringify({
-                    at: new Date().toISOString(),
-                    chatKey: currentDataKey(),
-                    from,
-                    to,
-                    hiddenCount: indexedOld.length,
-                    keptCount: keep,
-                    summary,
-                    raw,
-                    messages: indexedOld.map(x => ({ index: x.i, name: x.m.name, is_user: !!x.m.is_user, is_system: !!x.m.is_system, mes: x.m.mes })),
-                }, null, 2),
-                'application/json;charset=utf-8'
-            );
-        }
-
-        // 存进面板归档（含摘要 + 原文全文，可回看）
-        const archiveId = uid();
-        const meta = summaryMeta(indexedOld, summary, 'incremental_digest'); // 来源键/内容签名/模型/token 元数据（summary_structure）
+        // 滚动区间摘要：每 100 层追加一段详细摘要到 charHistory，正文不隐藏、不归档、不写世界书。
+        // 模型每轮把 charHistory 当剧情历史读（见 updatePromptInjection 的 serendipity_char_history 注入）。
         settings.summaryVersion = (settings.summaryVersion || 0) + 1;
-        settings.summaryArchive.push({
-            id: archiveId,
+        settings.charHistory.push({
+            id: uid(),
             at: Date.now(),
             from,
             to,
-            srcKeys: indexedOld.map(x => messageSig(x.m)), // 来源消息身份键：重roll/删除与已压缩范围重叠时据此标记「待核对」（不删归档、保留原文）
-            sourceSignature: meta.sourceSignature,
-            summaryVersion: settings.summaryVersion,
-            modelId: meta.modelId,
-            inputTokenCount: meta.inputTokenCount,
-            outputTokenCount: meta.outputTokenCount,
-            status: 'committed',
+            text: summary,
             characterId: currentCharKey(),
             chatId: currentChatId(),
-            createdAt: Date.now(),
-            text: summary,
-            raw,
-            rawSize: raw.length,
         });
-        try {
-            await saveSettingsImmediate(); // C02/C03：归档必须先落盘成功，才允许隐藏源消息
-        } catch (e) {
-            throw new Error('归档保存失败，已放弃隐藏旧消息：' + safeErrorText(e));
-        }
-
-        // 同步写一份摘要到世界书（关键词按需召回），失败不阻断归档
-        let worldBook = '';
-        try {
-            worldBook = await writeSummaryToWorldBook(summary, from, to);
-        } catch (e) {
-            console.error('[Serendipity] 摘要写入世界书失败：', e);
-        }
-
-        // 摘要替身：系统消息，UI 里作为灰色系统提示可见、不进正文对话
-        // （摘要真正进上下文靠的是上面写进世界书的那条，按关键词/语义按需召回）
-        const summaryMsg = {
-            name: '',
-            is_user: false,
-            is_system: true,
-            mes: '【前情摘要 · 第' + from + '–' + to + '楼】\n' + summary,
-            send_date: Date.now(),
-            gen_started: Date.now(),
-            gen_finished: Date.now(),
-            swipe_id: 0,
-            extra: {},
-        };
-
-        // 隐藏旧楼层（不删除）：is_system = true 会让这些消息从 coreChat 剔除（token 立降），
-        // 但楼层原地保留、随时可用酒馆 /unhide 恢复，不会打水漂
-        for (let i = compressStart; i < oldCount; i++) {
-            if (chat[i]) chat[i].is_system = true;
-        }
-        // 摘要替身插在旧楼层之后、最近 keep 条之前，作为可视的分隔提示
-        chat.splice(oldCount, 0, summaryMsg);
-
-        // 记录压缩游标：二次压缩只归档这之后的新消息，不从第1楼重来；不动总结水位线（两者独立）
+        // 压缩游标：下次区间总结只处理这之后的新消息，不从第 1 楼重来；不动总结水位线（两者独立）
         settings.lastCompressToKey = messageSig(indexedOld[indexedOld.length - 1].m);
-        await saveSettingsImmediate(); // C06：压缩游标即时落盘，二次压缩才不重复归档
-        compressionTx.archiveId = archiveId;
-        if (settings.compressionState) settings.compressionState.lastCommittedArchiveId = archiveId;
+        try {
+            await saveSettingsImmediate(); // 摘要必须先落盘成功，才推进压缩游标
+        } catch (e) {
+            throw new Error('摘要保存失败：' + safeErrorText(e));
+        }
         settleCompressionTx(compressionTx, 'committed');
 
-        await saveChatConditional();
-        await reloadCurrentChat();
+        updatePromptInjection();
+        renderSummaryStatus();
 
-        settings.lastCompress = {
-            at: Date.now(),
-            hidden: indexedOld.length,
-            kept: keep,
-            from,
-            to,
-            text: summary,
-            worldBook,
-        };
-        saveSettings();
-        renderCompressResult();
-
-        toastr.success('已把第 ' + from + '–' + to + ' 楼共 ' + indexedOld.length + ' 条压缩为一段摘要并隐藏旧楼层（原文已归档 + 备份下载，可 /unhide 恢复），保留最近 ' + keep + ' 条');
+        toastr.success('已把第 ' + from + '–' + to + ' 楼共 ' + indexedOld.length + ' 条总结为一段详细摘要，写入剧情历史（char history），正文保留');
     } catch (e) {
         console.error('[Serendipity] 生成剧情摘要失败（阶段=压缩，batch=' + batchId + '，来源=第' + (indexedOld.length ? indexedOld[0].i + 1 : '?') + '–' + (indexedOld.length ? indexedOld[indexedOld.length - 1].i + 1 : '?') + '楼，可重试）：', e);
         settleCompressionTx(compressionTx, 'failed_retryable', safeErrorText(e));
@@ -3310,6 +3211,18 @@ function buildMemoryBlock() {
     return parts.join('\n\n');
 }
 
+// 剧情历史（char history）：把每 100 层的滚动区间摘要拼成一段，模型每轮当历史读（正文不隐藏、不入 char history）
+function buildCharHistoryBlock() {
+    const list = Array.isArray(settings.charHistory) ? settings.charHistory : [];
+    if (!list.length) return '';
+    return list.map(h => {
+        const head = (h.from == null && h.to == null)
+            ? '手动补记'
+            : '第 ' + (h.from != null ? h.from : '?') + '–' + (h.to != null ? h.to : '?') + ' 楼';
+        return '【' + head + '】\n' + (h.text || '');
+    }).join('\n\n');
+}
+
 // 情感线注入正文：当前关系（始终）+ 最近变化（限 5 条）+ 关键节点（每条线第一条），控制 token 不爆
 function buildRelationshipBlock() {
     const lines = settings.relationshipLines.filter(l => !l.needsReview);
@@ -3377,14 +3290,16 @@ function updatePromptInjection() {
         0,
     );
 
-    // 记忆注入
-    const mem = settings.memoryEnabled ? buildMemoryBlock().trim() : '';
+    // 剧情历史注入（char history）：每 100 层滚动区间摘要，模型每轮当历史读；正文不进这里
+    const hist = settings.memoryEnabled ? buildCharHistoryBlock().trim() : '';
     setExtensionPrompt(
-        'serendipity_memory',
-        mem ? '[Serendipity 剧情记忆]\n以下是此前剧情的记忆总结，请在后续生成中严格遵守并延续这些设定、人物、事件与承诺，避免遗忘或前后矛盾。\n\n' + mem : '',
+        'serendipity_char_history',
+        hist ? '[Serendipity 剧情历史]\n以下是此前剧情的区间摘要，请在后续生成中严格遵守并延续这些设定、人物、事件与承诺，避免遗忘或前后矛盾。\n\n' + hist : '',
         extension_prompt_types.IN_PROMPT,
         0,
     );
+    // 旧「永久记忆」注入已废弃，显式清空，避免残留
+    setExtensionPrompt('serendipity_memory', '', extension_prompt_types.IN_PROMPT, 0);
 
     // 结构化时间轴注入（一行极简锚点，让模型知道当前第X天/年月日几时几分/地点，保持时间一致）
     const hasAxis = settings.storyDay != null || settings.storyTime || settings.storyLocation;
@@ -3804,86 +3719,48 @@ function renderStoryTime() {
         <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
 }
 
-// 摘要状态按楼层：一层楼 = 一轮（用户+角色一组，开场白并进第一轮），每轮一个 #NNN 胶囊。
-// 四色区分「已录入 / 未摘要 / 失败 / 未录入」；失败/未录入来自失败事务的 fromKey~toKey 区间覆盖，
-// 只在「尚未总结」的轮上覆盖，已录入轮（水位线之前）恒为已录入，避免陈旧失败记录盖住已提交结果。
-function summaryFloorStatuses() {
-    const out = [];
-    if (!Array.isArray(chat)) return out;
-    const boundary = summaryBoundaryIndex();
-    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
-    const rounds = groupIntoRounds(indexed);
-    const txs = Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions : [];
-    const failRange = [];
-    for (const t of txs) {
-        if (!t || t.status !== 'failed_retryable') continue;
-        let from = -1, to = -1;
-        for (let i = 0; i < chat.length; i++) {
-            const s = messageSig(chat[i]);
-            if (!s) continue;
-            if (t.fromKey && s === t.fromKey) from = i;
-            if (t.toKey && s === t.toKey) to = i;
-        }
-        if (from < 0 || to < 0) continue;
-        const kind = /^空响应/.test(String(t.error || '')) ? 'unrecorded' : 'failed';
-        failRange.push({ from: Math.min(from, to), to: Math.max(from, to), kind });
-    }
-    const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
-    rounds.forEach((g, rIdx) => {
-        const first = g[0].i;
-        const last = g[g.length - 1].i;
-        let status = (last < boundary) ? 'done' : 'pending';
-        if (status === 'pending') {
-            for (const r of failRange) {
-                if (last >= r.from && first <= r.to) { status = r.kind; break; }
-            }
-        }
-        // 该轮摘要：优先精确命中本轮最后一条消息（逐楼总结 srcIdx=轮末下标）；旧整段总结按 srcIdx 落在轮内兜底
-        const mem = mems.find(m => m && m.srcIdx === last)
-            || mems.find(m => m && m.srcIdx != null && m.srcIdx >= first && m.srcIdx <= last);
-        out.push({ index: rIdx, first, last, status, summary: mem ? (mem.text || mem.event || '') : '' });
-    });
-    return out;
+// 剧情历史区块（char history）：每 100 层一段详细摘要（新→旧），点击可查看该段摘要。
+function charHistoryBlocks() {
+    return (Array.isArray(settings.charHistory) ? settings.charHistory : []).slice().reverse();
 }
-
-const SUMMARY_STATUS_LABEL = { done: '已录入', pending: '未摘要', failed: '失败', unrecorded: '未录入' };
 
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
-    const floors = summaryFloorStatuses();
-    const count = { done: 0, pending: 0, failed: 0, unrecorded: 0 };
-    floors.forEach(f => { count[f.status] = (count[f.status] || 0) + 1; });
-    const legend = (key, label) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + ' ' + count[key] + '</span>';
-    const pill = (f) => {
-        const tag = '#' + String(f.index).padStart(3, '0');
-        return '<button type="button" class="st-sd__floor-pill is-' + f.status + '" data-floor="' + f.index + '" title="' + tag + ' · ' + SUMMARY_STATUS_LABEL[f.status] + '（点击查看摘要）">' + tag + '</button>';
+    const blocks = charHistoryBlocks();
+    if (!blocks.length) {
+        el.html(
+            '<div class="st-sd__section-title">摘要状态（按区间）</div>' +
+            '<div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动写入 char history（模型每轮当历史读）；正文不隐藏、不入 char history。点「读取」重新分楼层。</div>'
+        );
+        return;
+    }
+    const pill = (b) => {
+        const isManual = b.from == null && b.to == null;
+        const tag = isManual ? '补记' : '第' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + '楼';
+        return '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="' + tag + '（点击查看）">' + escapeHtml(tag) + '</button>';
     };
     el.html(
-        '<div class="st-sd__section-title">摘要状态（按楼层）</div>' +
-        '<div class="st-sd__legend-row">' +
-        legend('done', '已录入') +
-        legend('pending', '未摘要') +
-        legend('failed', '失败') +
-        legend('unrecorded', '未录入') +
-        '</div>' +
-        '<div class="st-sd__floor-grid">' + floors.map(pill).join('') + '</div>' +
-        '<div class="st-sd__hint">一层楼 = 用户+角色一轮（开场白并进第一轮）。点击任意 #NNN 胶囊查看该轮摘要；已录入＝已总结写入记忆，未摘要＝尚未总结，失败＝最近一次总结失败待重试，未录入＝空响应被跳过会自动补上。</div>'
+        '<div class="st-sd__section-title">摘要状态（按区间）</div>' +
+        '<div class="st-sd__floor-grid">' + blocks.map(pill).join('') + '</div>' +
+        '<div class="st-sd__hint">每 100 层一段详细摘要。点击查看该段摘要；正文不隐藏、不入 char history。</div>'
     );
 }
 
-// 点击楼层胶囊：弹小窗查看该轮摘要
-function openFloorModal(floorIndex) {
+// 点击区间胶囊：弹小窗查看该段摘要
+function openFloorModal(blockId) {
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
     if (!overlay.length) return;
-    const f = summaryFloorStatuses().find(x => x.index === floorIndex);
-    if (!f) return;
-    const tag = '#' + String(f.index).padStart(3, '0');
+    const b = (Array.isArray(settings.charHistory) ? settings.charHistory : []).find(x => x.id === blockId);
+    if (!b) return;
+    const tag = (b.from == null && b.to == null)
+        ? '手动补记'
+        : '第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼';
     overlay.find('.st-sd__floor-modal-tag').text(tag);
-    overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-' + f.status).text(SUMMARY_STATUS_LABEL[f.status] || f.status);
-    const body = f.summary
-        ? '<pre class="st-sd__floor-summary">' + escapeHtml(f.summary) + '</pre>'
-        : '<div class="st-sd__floor-empty">该楼层还没有摘要（' + (SUMMARY_STATUS_LABEL[f.status] || f.status) + '）。点「立即总结」会自动逐楼补全。</div>';
+    overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-done').text('已摘要');
+    const body = b.text
+        ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>'
+        : '<div class="st-sd__floor-empty">该区间暂无摘要。</div>';
     overlay.find('.st-sd__floor-modal-body').html(body);
     overlay.show();
 }
@@ -3893,8 +3770,6 @@ function closeFloorModal() {
 }
 
 function renderMemories() {
-    const list = $('#st-serendipity .st-sd__memory-list');
-    if (!list.length) return;
     renderSummaryStatus();
 
     $('#st-serendipity .st-sd__mem-toggle').prop('checked', !!settings.memoryEnabled);
@@ -3902,20 +3777,7 @@ function renderMemories() {
     renderWorldSelect();
     updateInjectHint();
     renderWorldAlert();
-    const everyInput = $('#st-serendipity .st-sd__every-input');
-    if (everyInput.length) everyInput.val(settings.summarizeEvery || 1);
-    const summaryMaxInput = $('#st-serendipity .st-sd__summary-max-input');
-    if (summaryMaxInput.length) summaryMaxInput.val(settings.summaryTranscriptMax || SUMMARY_TRANSCRIPT_MAX);
-
-    const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
-    if (!mems.length) {
-        list.html('<div class="st-sd__empty">暂无记忆，每轮对话结束后会自动总结叠加</div>');
-        return;
-    }
-
-    let html = `<div class="st-sd__tier-title st-sd__tier-title--static">永久记忆（${mems.length}）</div>`;
-    html += [...mems].reverse().map(m => memoryItemHtml(m, true, 'permanent')).join('');
-    list.html(html);
+    // 永久记忆列表已移除：不再叠成面板列表，改为每 100 层滚动区间摘要写进 char history（见「摘要」页）。
 }
 
 // ---------------- 向量召回（语义搜索）UI ----------------
@@ -5372,26 +5234,24 @@ function exportMemories() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// 手动补记一条记忆：不等自动总结，直接把手写的设定/事件塞进短期记忆（沿用当前剧情时间）
+// 手动补记一条剧情历史：不等自动总结，直接把手写的设定/事件写进 char history（模型每轮当历史读）
 function addManualNote() {
     activateCharacter();
     const input = $('#st-serendipity .st-sd__note-input');
     if (!input.length) return;
     const text = input.val().trim();
     if (!text) { toastr.warning('先写点内容再补记'); return; }
-    settings.permanentMemories.push({
-        id: uid(), time: Date.now(),
-        storyTime: settings.storyTime || '', storyDay: settings.storyDay,
-        storyPeriod: settings.storyPeriod || '', storyLocation: settings.storyLocation || '',
-        day: settings.storyDay, period: settings.storyPeriod || '', location: settings.storyLocation || '', event: text,
-        clothing: '', items: [], isMajorEvent: false, anniversary: null,
-        importance: 'S', entityRef: inferMemoryEntity(text), text: text,
+    // 手动补记也写进 char history（与每 100 层区间摘要同一条历史，模型每轮读到）；from/to 为空表示手工补记
+    settings.charHistory.push({
+        id: uid(), at: Date.now(),
+        from: null, to: null, text,
+        characterId: currentCharKey(), chatId: currentChatId(),
     });
     saveSettings();
     updatePromptInjection();
-    renderMemories();
+    renderSummaryStatus();
     input.val('');
-    toastr.success('已补记一条记忆');
+    toastr.success('已补记一条剧情历史');
 }
 
 // 一键清空当前角色数据（二次确认），重开这个角色时插件就是干净的一套
@@ -5785,26 +5645,13 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="memory" style="display:none">
         <div class="st-sd__story-time"></div>
-        <div class="st-sd__summary-status"></div>
         <div class="st-sd__toolbar">
           <span class="st-sd__label">自动记忆</span>
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__mem-toggle"><span class="st-sd__switch-slider"></span></label>
-          <button type="button" class="st-sd__summarize">立即总结</button>
-          <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__export">导出</button>
         </div>
-        <div class="st-sd__every-row">
-          <span class="st-sd__label">每</span>
-          <input type="number" class="st-sd__every-input" min="1" max="50" title="每 N 轮自动总结一次，1=每轮都总结">
-          <span class="st-sd__label">轮总结一次</span>
-        </div>
-        <div class="st-sd__every-row">
-          <span class="st-sd__label">单次总结字数上限</span>
-          <input type="number" class="st-sd__summary-max-input" min="2000" max="200000" step="1000" title="单次总结发给模型的对话字数上限；开场白和最新两条一定保留，超出的中间部分会被省略，可按你模型的上下文大小调整">
-          <span class="st-sd__label">字</span>
-        </div>
         <div class="st-sd__add-row">
-          <input type="text" class="st-sd__note-input" placeholder="手动补记一条记忆（立刻记下某个设定/事件，不等自动总结）">
+          <input type="text" class="st-sd__note-input" placeholder="手动补记一条剧情历史（立刻记下某个设定/事件，写进 char history）">
           <button type="button" class="st-sd__add-note">补记</button>
         </div>
         <div class="st-sd__world-row">
@@ -5819,8 +5666,6 @@ function buildPanel() {
           <span class="st-sd__vec-label">归档用向量召回</span>
         </div>
         <div class="st-sd__world-alert" style="display:none"></div>
-        <div class="st-sd__memory-list"></div>
-        <div class="st-sd__hint">每轮总结都会叠加成一条永久记忆，永不删除；点「注入世界书」会把永久记忆另存一份到世界书（按关键词/向量召回），面板原文保留。记忆会注入正文，防止模型失忆。</div>
         <div class="st-sd__reset-row">
           <button type="button" class="st-sd__backup-export">导出备份</button>
           <button type="button" class="st-sd__backup-import">导入备份</button>
@@ -5831,20 +5676,11 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="summary" style="display:none">
-        <div class="st-sd__compress-row">
-          <span class="st-sd__label">摘要聊天</span>
-          <input type="number" class="st-sd__compress-keep" min="2" max="200" step="1" title="生成摘要时保留最近多少条消息不纳入">
-          <span class="st-sd__label">条</span>
-          <button type="button" class="st-sd__compress">生成剧情摘要</button>
+        <div class="st-sd__summary-status"></div>
+        <div class="st-sd__toolbar">
+          <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
         </div>
-        <div class="st-sd__compress-row">
-          <label class="st-sd__switch st-sd__vec-switch" title="开启后，生成摘要会额外自动下载一份 JSON 备份文件；手机上建议关闭（WebView 下载容易把页面跳走）。全文已存在下方归档里可展开回看，旧楼层也已隐藏可用 /unhide 恢复。">
-            <input type="checkbox" class="st-sd__backup-download-toggle"><span class="st-sd__switch-slider"></span>
-          </label>
-          <span class="st-sd__vec-label">自动下载 JSON 备份</span>
-        </div>
-        <div class="st-sd__hint">把前面的旧消息分段总结成一段剧情摘要，旧楼层隐藏（不删除）、摘要替身插在其后；摘要写进「世界书」按需召回，原文全文存进下面归档可回看。全程只走上面的「插件 API」，不碰聊天 API。</div>
-        <div class="st-sd__compress-result" style="display:none"></div>
+        <div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动追加进 char history（模型每轮当历史读）；正文不隐藏、不删除。点「读取」重新分楼层。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="recall" style="display:none">
@@ -6115,23 +5951,18 @@ function bindPanelEvents() {
         panel.find(`.st-sd__pane[data-pane="${name}"]`).show();
         if (name === 'recall') renderRecall();
         else if (name === 'model') showModelView('overview');
+        else if (name === 'summary') renderSummaryStatus();
     });
 
-    // 立即总结
-    panel.find('.st-sd__summarize').on('click', () => {
-        if (!taskConfigured('memory_summary')) { toastr.warning('请先给「记忆总结」任务配好模型（模型页 → API 提供方，不回退聊天 API）'); return; }
-        summarizeLastRound();
-    });
-    // 读取：读当前页聊天记录，重新分楼层
+    // 读取：读当前页聊天记录，重新计算摘要状态
     panel.find('.st-sd__read-chat').on('click', () => {
         if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
         renderSummaryStatus();
-        const n = summaryFloorStatuses().length;
-        toastr.success('已读取当前聊天，共分 ' + n + ' 楼');
+        toastr.success('已读取当前聊天，共 ' + charHistoryBlocks().length + ' 段摘要');
     });
-    // 点击楼层胶囊查看摘要；弹窗关闭
+    // 点击区间胶囊查看摘要；弹窗关闭
     panel.on('click', '.st-sd__floor-pill', function () {
-        openFloorModal(parseInt($(this).data('floor'), 10));
+        openFloorModal($(this).data('block'));
     });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
@@ -6150,46 +5981,6 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__model-overlay', function (e) { if (e.target === this) closeModelPicker(); });
     // 导出记忆
     panel.find('.st-sd__export').on('click', exportMemories);
-    // 每 N 轮总结一次
-    panel.find('.st-sd__every-input').on('change', function () {
-        let v = parseInt(this.value, 10);
-        if (isNaN(v) || v < 1) v = 1;
-        if (v > 50) v = 50;
-        settings.summarizeEvery = v;
-        this.value = v;
-        saveSettings();
-        toastr.success('每 ' + v + ' 轮总结一次');
-    });
-    // 单次总结字数上限
-    panel.find('.st-sd__summary-max-input').on('change', function () {
-        let v = parseInt(this.value, 10);
-        if (isNaN(v) || v < 2000) v = 2000;
-        if (v > 200000) v = 200000;
-        settings.summaryTranscriptMax = v;
-        this.value = v;
-        saveSettings();
-        toastr.success('单次总结字数上限已设为 ' + v + ' 字');
-    });
-    // 摘要页：压缩保留条数 + 自动下载备份开关的初始回显
-    {
-        panel.find('.st-sd__compress-keep').val(settings.compressKeep || COMPRESS_KEEP_DEFAULT);
-        panel.find('.st-sd__backup-download-toggle').prop('checked', !!settings.compressBackupDownload);
-        renderCompressResult();
-    }
-    // 压缩聊天历史：按钮触发 + 保留条数
-    panel.find('.st-sd__compress').on('click', compressChatHistory);
-    panel.find('.st-sd__compress-keep').on('change', function () {
-        let v = parseInt(this.value, 10);
-        if (isNaN(v) || v < 2) v = 2;
-        if (v > 200) v = 200;
-        settings.compressKeep = v;
-        this.value = v;
-        saveSettings();
-    });
-    panel.find('.st-sd__backup-download-toggle').on('change', function () {
-        settings.compressBackupDownload = this.checked;
-        saveSettings();
-    });
     // 注入世界书（事件委托，按钮即使被重建也始终能触发）
     panel.on('click', '.st-sd__inject-world', injectToWorldBook);
     // 搜索世界书：边输入边过滤下拉；回车选中第一个匹配项
