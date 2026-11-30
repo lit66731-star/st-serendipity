@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.8.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.8.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5346,11 +5346,12 @@ let timelineEditingId = null;
 function renderTimeAxis() {
     const cur = $('#st-serendipity .st-sd__axis-current');
     if (cur.length) {
-        const day = settings.storyDay != null ? '已过' + settings.storyDay + '天' : '（待首次总结）';
-        const parts = [day];
-        if (settings.storyTime) parts.push(settings.storyTime);
-        if (settings.storyLocation) parts.push(settings.storyLocation);
-        cur.text(parts.join(' · '));
+        const parts = [];
+        if (settings.storyTime) parts.push('<span class="st-sd__axis-clock">' + escapeHtml(settings.storyTime) + '</span>');
+        if (settings.storyLocation) parts.push('<span class="st-sd__axis-place">' + escapeHtml(settings.storyLocation) + '</span>');
+        cur.html(settings.storyDay != null
+            ? '<strong>第 ' + settings.storyDay + ' 天</strong><em>DAY ' + String(settings.storyDay).padStart(3, '0') + '</em>' + parts.join('')
+            : '<strong class="is-empty">尚未开始</strong><em>等待首次总结</em>');
     }
     const list = $('#st-serendipity .st-sd__axis-list');
     if (list.length) {
@@ -5358,9 +5359,9 @@ function renderTimeAxis() {
             (a.day == null ? 1 : 0) - (b.day == null ? 1 : 0) || (a.day || 0) - (b.day || 0)
         );
         if (!entries.length) {
-            list.html('<div class="st-sd__empty">暂无时间轴，总结后自动叠加场景（第X天 / 年月日几时几分 / 地点 / 重要事情）</div>');
+            list.html(sdSec('02', '时间线', '0 幕') + '<div class="st-sd__floor-empty">暂无时间线。总结后会自动按天叠加场景（第几天 / 几时几分 / 地点 / 发生了什么）。</div>');
         } else {
-            list.html(entries.map(e => {
+            const itemHtml = (e) => {
                 if (e.id === timelineEditingId) {
                     return '<div class="st-sd__tl-item st-sd__tl-item--edit" data-id="' + e.id + '">'
                         + '<div class="st-sd__tl-edit-row">'
@@ -5374,14 +5375,31 @@ function renderTimeAxis() {
                 }
                 return '<div class="st-sd__tl-item" data-id="' + e.id + '">'
                     + '<div class="st-sd__tl-head">'
-                    + '<span class="st-sd__tl-day">' + (e.day != null ? '第' + e.day + '天' : '—') + '</span>'
-                    + (e.time ? '<span class="st-sd__tl-time">' + escapeHtml(e.time) + '</span>' : '')
+                    + '<span class="st-sd__tl-time">' + (e.time ? escapeHtml(e.time) : '—') + '</span>'
                     + (e.location ? '<span class="st-sd__tl-loc">' + escapeHtml(e.location) + '</span>' : '')
                     + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__tl-edit" data-id="' + e.id + '">编辑</button><button type="button" class="st-sd__tl-del" data-id="' + e.id + '">删除</button></span>'
                     + '</div>'
                     + (e.event ? '<div class="st-sd__tl-event">' + escapeHtml(e.event) + '</div>' : '')
                     + '</div>';
-            }).join(''));
+            };
+            // 按天分组：每天一个大字节点，当天各幕挂在下面
+            const groups = [];
+            for (const e of entries) {
+                const key = e.day != null ? e.day : null;
+                const g = groups[groups.length - 1];
+                if (g && g.day === key) g.items.push(e); else groups.push({ day: key, items: [e] });
+            }
+            const html = groups.map(g => {
+                const now = g.day != null && g.day === settings.storyDay;
+                return '<div class="st-sd__rail-group' + (now ? ' is-now' : '') + '">'
+                    + '<div class="st-sd__rail-day"><span class="st-sd__rail-node"></span>'
+                    + '<strong>' + (g.day != null ? '第 ' + g.day + ' 天' : '未定日') + '</strong>'
+                    + '<em>' + (g.day != null ? 'DAY ' + String(g.day).padStart(3, '0') : 'DAY ???') + (now ? ' · NOW' : '') + '</em>'
+                    + '<i></i><span>' + g.items.length + ' 幕</span></div>'
+                    + g.items.map(itemHtml).join('')
+                    + '</div>';
+            }).join('');
+            list.html(sdSec('02', '时间线', entries.length + ' 幕 · ' + groups.length + ' 天') + '<div class="st-sd__rail">' + html + '</div>');
         }
     }
     renderRelativeHints();
@@ -5954,43 +5972,70 @@ function cycleForeshadowStatus(f) {
 }
 
 // ---------------- 剧情线 / 多线关联（面板） ----------------
+const STORYLINE_CODES = { '主线': 'MAIN', '支线': 'SIDE', '感情线': 'BOND', '伏笔线': 'HINT' };
+
 function renderStorylines() {
     const list = $('#st-serendipity .st-sd__sl-list');
     if (!list.length) return;
     if (!settings.storylines.length) {
-        list.html('<div class="st-sd__empty">暂无剧情线。总结时模型会自动提取（「线名|类型|状态|目标|进展」），或在上方手动添加。</div>');
+        list.html(sdSec('01', '剧情线', '0 条') + '<div class="st-sd__floor-empty">暂无剧情线。总结时模型会自动提取（「线名|类型|状态|目标|进展」），也可以在下方手动新建。</div>');
         return;
     }
     const statusOrder = { '进行中': 0, '搁置': 1, '已结束': 2 };
     const items = settings.storylines.slice().sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9));
-    list.html(items.map(sl => {
+    // 所有线共用一把天数标尺：从最早开始的那天到「今天」
+    const days = [];
+    for (const sl of items) { if (sl.startDay != null) days.push(sl.startDay); if (sl.lastDay != null) days.push(sl.lastDay); }
+    if (settings.storyDay != null) days.push(settings.storyDay);
+    const d0 = days.length ? Math.min(...days) : 1;
+    const d1 = Math.max(d0 + 1, days.length ? Math.max(...days) : d0 + 1);
+    const pct = (d) => ((d - d0) / (d1 - d0)) * 100;
+    const narrow = (list[0].clientWidth || 640) < 520;
+    const tickStep = Math.max(1, Math.ceil((d1 - d0) / (narrow ? 4 : 6)));
+    let ruler = '';
+    for (let d = d0; d <= d1; d += tickStep) {
+        if (d !== d0 && d1 - d <= tickStep * 0.6) break; // 离终点太近就不标，避免与终点刻度挤在一起
+        ruler += '<span style="left:' + pct(d).toFixed(2) + '%">D' + d + '</span>';
+    }
+    ruler += '<span class="is-end" style="left:100%">D' + d1 + '</span>';
+    if (settings.storyDay != null) ruler += '<b class="st-sd__sl-now" style="left:' + pct(settings.storyDay).toFixed(2) + '%"></b>';
+    const open = items.filter(x => x.status === '进行中').length;
+    const cards = items.map(sl => {
         if (sl.id === storylineEditingId) {
             return '<div class="st-sd__sl st-sd__sl--edit" data-id="' + sl.id + '">'
                 + '<div class="st-sd__sl-edit-row">'
                 + '<input type="text" class="st-sd__sl-e-title" value="' + escapeHtml(sl.title) + '" placeholder="剧情线名">'
                 + '<select class="st-sd__sl-e-kind">' + STORYLINE_KINDS.map(k => '<option value="' + k + '"' + (k === sl.kind ? ' selected' : '') + '>' + k + '</option>').join('') + '</select>'
-                + '<select class="st-sd__sl-e-status">' + STORYLINE_STATUS.map(s => '<option value="' + s + '"' + (s === sl.status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>'
+                + '<select class="st-sd__sl-e-status">' + STORYLINE_STATUS.map(x => '<option value="' + x + '"' + (x === sl.status ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>'
                 + '</div>'
                 + '<input type="text" class="st-sd__sl-e-goal" value="' + escapeHtml(sl.goal) + '" placeholder="目标（可选）">'
                 + '<textarea class="st-sd__sl-e-summary" placeholder="当前进展">' + escapeHtml(sl.summary) + '</textarea>'
                 + '<div class="st-sd__sl-actions"><button type="button" class="st-sd__sl-save" data-id="' + sl.id + '">保存</button><button type="button" class="st-sd__sl-cancel">取消</button></div>'
                 + '</div>';
         }
-        const statusCls = sl.status === '进行中' ? 'st-sd__sl-status--open' : (sl.status === '已结束' ? 'st-sd__sl-status--done' : 'st-sd__sl-status--paused');
-        const dayRange = (sl.startDay != null || sl.lastDay != null) ? ('第' + (sl.startDay != null ? sl.startDay : '?') + '–' + (sl.lastDay != null ? sl.lastDay : '?') + '天') : '';
-        return '<div class="st-sd__sl" data-id="' + sl.id + '">'
+        const state = sl.status === '进行中' ? 'open' : (sl.status === '已结束' ? 'done' : 'paused');
+        const start = sl.startDay != null ? sl.startDay : (sl.lastDay != null ? sl.lastDay : null);
+        const end = state === 'open' && settings.storyDay != null ? Math.max(settings.storyDay, sl.lastDay != null ? sl.lastDay : start) : (sl.lastDay != null ? sl.lastDay : start);
+        const track = start != null
+            ? '<div class="st-sd__sl-track"><span class="st-sd__sl-bar is-' + state + '" style="left:' + pct(start).toFixed(2) + '%;width:' + Math.max(0, pct(end) - pct(start)).toFixed(2) + '%"></span></div>'
+            : '';
+        const range = start != null ? ('DAY ' + String(start).padStart(3, '0') + ' → ' + (state === 'open' ? 'NOW' : String(end).padStart(3, '0'))) : '';
+        return '<div class="st-sd__sl is-' + state + '" data-id="' + sl.id + '">'
             + '<div class="st-sd__sl-head">'
-            + '<span class="st-sd__sl-kind">' + escapeHtml(sl.kind) + '</span>'
-            + '<span class="st-sd__sl-title">' + escapeHtml(sl.title) + '</span>'
-            + staleBadge(sl.needsReview)
-            + '<button type="button" class="st-sd__sl-status ' + statusCls + '" data-id="' + sl.id + '" title="点击切换状态（' + STORYLINE_STATUS.join(' / ') + '）">' + escapeHtml(sl.status) + '</button>'
-            + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__sl-edit" data-id="' + sl.id + '">编辑</button><button type="button" class="st-sd__sl-del" data-id="' + sl.id + '">删除</button></span>'
+            + '<div class="st-sd__sl-left"><span class="st-sd__sl-tag">' + (STORYLINE_CODES[sl.kind] || 'LINE') + ' · ' + escapeHtml(sl.kind) + '</span>'
+            + '<div class="st-sd__sl-titlerow"><span class="st-sd__sl-name">' + escapeHtml(sl.title) + '</span>' + staleBadge(sl.needsReview) + '</div></div>'
+            + '<div class="st-sd__sl-right"><button type="button" class="st-sd__sl-status st-sd__sl-status--' + state + '" data-id="' + sl.id + '" title="点击切换状态（' + STORYLINE_STATUS.join(' / ') + '）">' + escapeHtml(sl.status) + '</button>'
+            + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__sl-edit" data-id="' + sl.id + '">编辑</button><button type="button" class="st-sd__sl-del" data-id="' + sl.id + '">删除</button></span></div>'
             + '</div>'
-            + (sl.goal ? '<div class="st-sd__sl-goal">目标：' + escapeHtml(sl.goal) + '</div>' : '')
+            + track
+            + (range ? '<div class="st-sd__sl-days">' + range + '</div>' : '')
+            + (sl.goal ? '<div class="st-sd__sl-aim"><b>目标</b>' + escapeHtml(sl.goal) + '</div>' : '')
             + (sl.summary ? '<div class="st-sd__sl-summary">' + escapeHtml(sl.summary) + '</div>' : '')
-            + (dayRange ? '<div class="st-sd__sl-days">' + escapeHtml(dayRange) + '</div>' : '')
             + '</div>';
-    }).join(''));
+    }).join('');
+    list.html(sdSec('01', '剧情线', items.length + ' 条 · ' + open + ' 进行中')
+        + '<div class="st-sd__sl-ruler">' + ruler + '</div>'
+        + '<div class="st-sd__sl-rows">' + cards + '</div>');
 }
 
 function cycleStorylineStatus(sl) {
@@ -6212,17 +6257,15 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="time" style="display:none">
-        <div class="st-sd__toolbar">
-          <span class="st-sd__label">当前时间轴</span>
-          <span class="st-sd__axis-current"></span>
-        </div>
+        <div class="st-sd__sec"><b>01</b><h3>时间锚点</h3><i></i></div>
+        <div class="st-sd__axis-current"></div>
         <div class="st-sd__add-row">
           <input type="number" class="st-sd__axis-day" placeholder="第几天" min="0">
           <input type="text" class="st-sd__axis-time" placeholder="年月日几时几分">
           <input type="text" class="st-sd__axis-loc" placeholder="地点">
           <button type="button" class="st-sd__axis-save">设定</button>
         </div>
-        <div class="st-sd__hint">手动设定时间轴锚点（第X天 + 年月日几时几分 + 地点），下次总结从这里接力推进。下方时间线按「第X天 / 年月日几时几分 / 地点 / 重要事情」不断叠加，可编辑/删除。</div>
+        <div class="st-sd__hint">手动改锚点后，下一次总结从这里接力推进。时间线按天分组、只叠加不覆盖，每一幕都可编辑或删除。</div>
         <div class="st-sd__axis-hints"></div>
         <div class="st-sd__axis-list"></div>
       </div>
@@ -6232,6 +6275,8 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="storyline" style="display:none">
+        <div class="st-sd__sl-list"></div>
+        <div class="st-sd__sec"><b>02</b><h3>新建剧情线</h3><i></i></div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__sl-title" placeholder="剧情线名，如「调查身世」">
           <select class="st-sd__sl-kind" title="类型">
@@ -6243,8 +6288,7 @@ function buildPanel() {
           <input type="text" class="st-sd__sl-goal" placeholder="目标（可空，如「查明父母下落」）">
           <button type="button" class="st-sd__sl-add">添加</button>
         </div>
-        <div class="st-sd__hint">剧情线记录故事的线索走向（主线/支线/感情线/伏笔线）。总结时模型会自动提取并按线名合并同名线（历史不删不改）；这里可手动添加/编辑/删除。状态为「进行中」的线会注入正文，让模型持续推进目标；「已结束/搁置」不注入。</div>
-        <div class="st-sd__sl-list"></div>
+        <div class="st-sd__hint">总结时模型会自动提取剧情线并按线名合并（历史不删不改），这里也可以手动加。「进行中」的线会注入正文，让模型持续推进目标；「已结束 / 搁置」不注入。点状态签可切换。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="people" style="display:none">
@@ -7228,8 +7272,8 @@ function bindPanelEvents() {
     const addStoryline = () => {
         const title = panel.find('.st-sd__sl-title').val().trim();
         if (!title) return;
-        const kind = panel.find('.st-sd__sl-kind').val() || '支线';
-        const status = panel.find('.st-sd__sl-status').val() || '进行中';
+        const kind = panel.find('select.st-sd__sl-kind').val() || '支线';
+        const status = panel.find('select.st-sd__sl-status').val() || '进行中'; // 只读新建表单的下拉框，别读到列表里同名的状态按钮
         const goal = panel.find('.st-sd__sl-goal').val().trim();
         const key = title.toLowerCase();
         if (!settings.storylines.some(sl => sl.title && sl.title.trim().toLowerCase() === key)) {
@@ -7245,7 +7289,7 @@ function bindPanelEvents() {
     panel.find('.st-sd__sl-title').on('keydown', (e) => { if (e.key === 'Enter') addStoryline(); });
 
     // 剧情线：切换状态（循环：进行中 → 已结束 → 搁置）
-    panel.on('click', '.st-sd__sl-status', function () {
+    panel.on('click', 'button.st-sd__sl-status', function () {
         const id = String($(this).data('id'));
         const sl = settings.storylines.find(x => x.id === id);
         if (!sl) return;
