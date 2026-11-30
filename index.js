@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.8.5'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.9.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -4417,13 +4417,13 @@ function renderRecall() {
     if (issue) {
         statusEl.html('<div class="st-sd__recall-warn">' + escapeHtml(issue) + '。</div>');
     } else {
-        const chips = ['<span class="st-sd__recall-chip">embeddings：' + escapeHtml(embedModelName()) + '</span>'];
+        const chips = ['<span class="st-sd__recall-chip"><em>EMBEDDINGS</em>' + escapeHtml(embedModelName()) + '</span>'];
         // 「预览酒馆世界书向量」仍依赖酒馆向量存储，单独提示；Serendipity 自己的索引已不依赖它
         const vs = extension_settings.vectors;
         if (vs) {
             chips.push(vs.enabled_world_info
-                ? '<span class="st-sd__recall-chip st-sd__recall-chip--ok" title="仅「预览酒馆世界书向量」时需要；Serendipity 自己的索引不依赖它">酒馆世界书向量化：已启用</span>'
-                : '<span class="st-sd__recall-chip st-sd__recall-chip--warn" title="仅「预览酒馆世界书向量」时需要；Serendipity 自己的索引不依赖它">酒馆世界书向量化：未启用</span>');
+                ? '<span class="st-sd__recall-chip st-sd__recall-chip--ok" title="仅「预览酒馆世界书向量」时需要；Serendipity 自己的索引不依赖它"><em>酒馆世界书向量化</em>已启用</span>'
+                : '<span class="st-sd__recall-chip st-sd__recall-chip--warn" title="仅「预览酒馆世界书向量」时需要；Serendipity 自己的索引不依赖它"><em>酒馆世界书向量化</em>未启用</span>');
         }
         statusEl.html(chips.join(''));
     }
@@ -4488,9 +4488,11 @@ async function runOwnSemanticSearch(query) {
             if (!ok) stale++;
             const head = ok ? (recallTimeLabel(it) + (it.tag ? ' [' + it.tag + ']' : '') + (it.importance ? ' ' + it.importance + '级' : '')) : '（该条已被删改，索引尚未同步，不会被注入）';
             const body = ok ? it.body : String(m.text || '').trim();
+            const sc = Number(m.score);
+            const meter = Number.isFinite(sc) ? '<div class="st-sd__recall-score"><i style="width:' + Math.max(2, Math.min(100, sc * 100)).toFixed(1) + '%"></i><em>' + sc.toFixed(2) + '</em></div>' : '';
             return '<div class="st-sd__recall-item' + (ok ? '' : ' st-sd__recall-item--stale') + '">'
-                + '<div class="st-sd__recall-rank">#' + (i + 1) + '</div>'
-                + '<div class="st-sd__recall-body"><div class="st-sd__recall-meta">' + escapeHtml(head) + '</div>' + escapeHtml(body) + '</div>'
+                + '<div class="st-sd__recall-rank">' + String(i + 1).padStart(2, '0') + '</div>'
+                + '<div class="st-sd__recall-body"><div class="st-sd__recall-meta">' + escapeHtml(head) + '</div>' + meter + '<div class="st-sd__recall-text">' + escapeHtml(body) + '</div></div>'
                 + '<button type="button" class="st-sd__recall-copy" title="复制这段记忆原文">复制</button>'
                 + '</div>';
         }).join(''));
@@ -4544,8 +4546,8 @@ async function runSemanticSearch() {
         list.html(meta.map((it, i) => {
             const text = String(it.text || '').trim();
             return '<div class="st-sd__recall-item">'
-                + '<div class="st-sd__recall-rank">#' + (i + 1) + '</div>'
-                + '<div class="st-sd__recall-body">' + escapeHtml(text) + '</div>'
+                + '<div class="st-sd__recall-rank">' + String(i + 1).padStart(2, '0') + '</div>'
+                + '<div class="st-sd__recall-body"><div class="st-sd__recall-text">' + escapeHtml(text) + '</div></div>'
                 + '<button type="button" class="st-sd__recall-copy" title="复制这段记忆原文">复制</button>'
                 + '</div>';
         }).join(''));
@@ -6222,7 +6224,7 @@ function buildPanel() {
       <div class="st-sd__pane" data-pane="recall" style="display:none">
         <div class="st-sd__recall-status"></div>
 
-        <div class="st-sd__section-title">注入正文（自动语义召回）</div>
+        <div class="st-sd__sec"><b>01</b><h3>自动召回注入</h3><i></i></div>
         <div class="st-sd__recall-inject">
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__recall-inject-toggle"><span class="st-sd__switch-slider"></span></label>
           <span class="st-sd__label">生成前自动召回相关资料，注入正文</span>
@@ -6242,7 +6244,7 @@ function buildPanel() {
           <p>需要已配置插件 API，并在上面单独填 embedding 模型（走它的 /embeddings 端点，不依赖酒馆向量存储、不回退聊天 API）。每条首次建索引会调一次 embedding，会产生用量；换模型会自动全量重建。</p>
         </details>
 
-        <div class="st-sd__section-title">手动预览</div>
+        <div class="st-sd__sec"><b>02</b><h3>手动预览</h3><i></i></div>
         <div class="st-sd__recall-world-row">
           <span class="st-sd__label">范围</span>
           <select class="st-sd__recall-world" title="默认查 Serendipity 自己的索引（和实际召回用的是同一份）；也可选一本世界书，查酒馆向量存储里归档的向量"></select>
@@ -6634,7 +6636,8 @@ function bindPanelEvents() {
     panel.find('.st-sd__recall-input').on('keydown', (e) => { if (e.key === 'Enter') runSemanticSearch(); });
     // 复制召回结果原文
     panel.on('click', '.st-sd__recall-copy', function () {
-        const text = $(this).closest('.st-sd__recall-item').find('.st-sd__recall-body').text();
+        const item = $(this).closest('.st-sd__recall-item');
+        const text = (item.find('.st-sd__recall-text').text() || item.find('.st-sd__recall-body').text()); // 只复制正文，不带元信息和相似度
         if (!text) return;
         copyText(text).then(() => toastr.success('已复制')).catch(() => toastr.error('复制失败'));
     });

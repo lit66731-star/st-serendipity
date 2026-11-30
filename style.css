@@ -278,7 +278,7 @@
 /* ============ 按钮层级：主操作 = 实墨描边（悬停反白）/ 次级 = 淡线框 / 危险 = 红色虚线字 ============ */
 .st-sd__summarize, .st-sd__inject-world, .st-sd__check-run, .st-sd__check-fix,
 .st-sd__add-note, .st-sd__add-word, .st-sd__add-instr, .st-sd__api-save, .st-sd__embed-api-save,
-.st-sd__world-add, .st-sd__fore-add, .st-sd__axis-save {
+.st-sd__world-add, .st-sd__fore-add, .st-sd__axis-save, .st-sd__recall-run, .st-sd__npc-add, .st-sd__sl-add {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -302,7 +302,7 @@
 .st-sd__check-run { margin-left: auto; }
 .st-sd__summarize:hover, .st-sd__inject-world:hover, .st-sd__check-run:hover, .st-sd__check-fix:hover,
 .st-sd__add-note:hover, .st-sd__add-word:hover, .st-sd__add-instr:hover, .st-sd__api-save:hover, .st-sd__embed-api-save:hover,
-.st-sd__world-add:hover, .st-sd__fore-add:hover, .st-sd__axis-save:hover {
+.st-sd__world-add:hover, .st-sd__fore-add:hover, .st-sd__axis-save:hover, .st-sd__recall-run:hover, .st-sd__npc-add:hover, .st-sd__sl-add:hover {
     background: var(--sd-text);
     color: var(--sd-bg) !important;
 }
@@ -313,7 +313,7 @@
 }
 
 /* 次级操作：直角细线框，悬停描墨 */
-.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more {
+.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more, .st-sd__recall-rebuild {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -329,7 +329,7 @@
     box-sizing: border-box;
     transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
-.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover {
+.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover, .st-sd__recall-rebuild:hover {
     border-color: var(--sd-text);
     color: var(--sd-text) !important;
 }
@@ -717,27 +717,30 @@
 .st-sd__vec-label { margin-left: 8px; font-size: 12px; color: var(--sd-text-2) !important; vertical-align: middle; }
 
 /* ============ 向量召回（语义搜索）页 ============ */
-.st-sd__recall-status { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.st-sd__recall-status { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
 .st-sd__recall-chip {
     display: inline-flex;
-    align-items: center;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 11px;
- color: var(--sd-text-2) !important;
-    background: var(--sd-surface);
-    border: 1px solid var(--sd-border);
-}
-.st-sd__recall-chip--ok { color: var(--sd-ok) !important; border-color: var(--sd-ok); background: var(--sd-ok-bg); }
-.st-sd__recall-chip--warn { color: var(--sd-warn) !important; border-color: var(--sd-warn); background: var(--sd-warn-bg); }
-.st-sd__recall-warn {
-    padding: 10px 12px;
-    border-radius: var(--sd-r);
-    font-size: 12px;
-    line-height: 1.6;
- color: var(--sd-warn) !important;
-    background: var(--sd-warn-bg);
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 10px;
     border: 1px solid var(--sd-border-2);
+    border-radius: 0;
+    background: transparent;
+    font: 11.5px var(--sd-mono);
+    color: var(--sd-text) !important;
+}
+.st-sd__recall-chip em { font: normal 9.5px var(--sd-mono); letter-spacing: 0.16em; color: var(--sd-text-3) !important; }
+.st-sd__recall-chip--ok { border-color: var(--sd-text); color: var(--sd-text) !important; background: transparent; }
+.st-sd__recall-chip--warn { border-style: dashed; border-color: var(--sd-warn); color: var(--sd-warn) !important; background: transparent; }
+.st-sd__recall-warn {
+    padding: 10px 14px;
+    border: 1px dashed var(--sd-warn);
+    border-left: 2px solid var(--sd-warn);
+    border-radius: 0;
+    background: transparent;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--sd-warn) !important;
 }
 .st-sd__recall-world-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .st-sd__recall-world { flex: 1; min-width: 0; }
@@ -748,7 +751,7 @@
 /* 调参：卡片内网格，名称在上、输入框居中、一行小字说明 */
 .st-sd__tune {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 0;
     margin-bottom: 12px;
     border-top: 1px solid var(--sd-border);
@@ -800,55 +803,43 @@
 .st-sd__note p { margin: 10px 0 0; padding-left: 17px; }
 .st-sd__fold[open] { padding-bottom: 6px; }
 .st-sd__fold > .st-sd__add-row:first-of-type { margin-top: 14px; }
-.st-sd__recall-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
+.st-sd__recall-list { display: flex; flex-direction: column; border-top: 1px solid var(--sd-border); margin-top: 4px; }
+.st-sd__recall-list > .st-sd__empty { padding: 18px 4px; text-align: left; }
 .st-sd__recall-item {
     display: flex;
-    gap: 10px;
+    gap: 14px;
     align-items: flex-start;
-    padding: 12px;
-    border: 1px solid var(--sd-border);
-    border-left: 2px solid var(--sd-accent);
-    border-radius: var(--sd-r-lg);
-    background: var(--sd-surface);
+    padding: 14px 2px;
+    border: none;
+    border-bottom: 1px solid var(--sd-border);
+    border-radius: 0;
+    background: transparent;
 }
-.st-sd__recall-rank {
-    flex: 0 0 auto;
-    font-size: 12px;
-    font-weight: 700;
- color: var(--sd-accent-deep) !important;
-    line-height: 1.5;
-    min-width: 28px;
-    text-align: center;
-}
-.st-sd__recall-body {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    line-height: 1.7;
- color: var(--sd-text) !important;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
+.st-sd__recall-rank { flex: 0 0 auto; min-width: 22px; padding-top: 2px; font: 400 11px var(--sd-mono); letter-spacing: 0.06em; color: var(--sd-text-3) !important; }
+.st-sd__recall-body { flex: 1; min-width: 0; }
+.st-sd__recall-text { font: 13.5px/1.85 var(--sd-serif); color: var(--sd-text) !important; white-space: pre-wrap; word-break: break-word; }
+.st-sd__recall-score { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; max-width: 220px; }
+.st-sd__recall-score::before { content: ""; flex: 1 1 auto; height: 1px; background: repeating-linear-gradient(90deg, var(--sd-border-2) 0 2px, transparent 2px 5px); }
+.st-sd__recall-score i { position: absolute; }
+.st-sd__recall-score { position: relative; }
+.st-sd__recall-score i { left: 0; top: 50%; height: 1.5px; margin-top: -1px; max-width: calc(100% - 40px); background: var(--sd-text); }
+.st-sd__recall-score em { flex: 0 0 32px; font: normal 10px var(--sd-mono); color: var(--sd-text-2) !important; text-align: right; }
 .st-sd__recall-copy {
     flex: 0 0 auto;
     align-self: flex-start;
-    padding: 3px 10px;
-    font-size: 12px;
- color: var(--sd-text-2) !important;
-    background: var(--sd-surface-2);
-    border: 1px solid var(--sd-border);
-    border-radius: var(--sd-r);
+    padding: 2px 0;
+    border: none;
+    border-bottom: 1px dashed var(--sd-border-2);
+    border-radius: 0;
+    background: transparent;
+    font: 10.5px var(--sd-mono);
+    letter-spacing: 0.1em;
+    color: var(--sd-text-3) !important;
     cursor: pointer;
     white-space: nowrap;
+    transition: color 0.2s, border-color 0.2s;
 }
-.st-sd__recall-copy:hover { color: var(--sd-accent) !important; border-color: var(--sd-accent); }
+.st-sd__recall-copy:hover { color: var(--sd-text) !important; border-bottom-color: var(--sd-text); }
 
 /* 注入正文（自动语义召回）开关行 */
 .st-sd__recall-inject { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
@@ -856,7 +847,7 @@
 .st-sd__recall-inject .st-sd__label { flex: 1; min-width: 0; line-height: 1.5; font-weight: 400; }
 .st-sd__recall-rebuild-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .st-sd__recall-rebuild { flex: 0 0 auto; }
-.st-sd__recall-index-state { flex: 1; min-width: 0; font-size: 12px; color: var(--sd-text-2) !important; line-height: 1.5; }
+.st-sd__recall-index-state { flex: 1; min-width: 0; font: 11px var(--sd-mono); letter-spacing: 0.04em; color: var(--sd-text-2) !important; line-height: 1.6; }
 .st-sd__world-alert {
     display: none;
     background: transparent;
@@ -2067,7 +2058,7 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
     background: transparent; border: 1px solid var(--sd-border, rgba(0,0,0,0.15));
  color: var(--sd-text) !important; border-radius: var(--sd-r); padding: 6px 12px; cursor: pointer; font-size: 13px;
 }
-.st-sd__recall-meta { font-size: 11px; color: var(--sd-text-2) !important; margin-bottom: 3px; }
+.st-sd__recall-meta { font: 10.5px var(--sd-mono); letter-spacing: 0.06em; color: var(--sd-text-2) !important; }
 .st-sd__recall-item--stale { opacity: 0.55; }
 
 /* 备份 / 恢复 */
@@ -2416,3 +2407,6 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
     .st-sd__tl-e-time { width: auto; flex: 1 1 140px; }
     .st-sd__axis-current strong { font-size: 26px; }
 }
+
+/* 内容区整页滚动：直接子元素一律不被压缩（否则内容一长，输入框、页签栏会被压扁成一条线） */
+.st-sd__pane > * { flex-shrink: 0; }
