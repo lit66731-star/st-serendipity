@@ -1684,6 +1684,23 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
     background: var(--sd-surface-2);
 }
 
+/* 地图：地点自动布局 SVG（线条勾勒，无填充） */
+.st-sd__map-svg {
+    width: 100%;
+    max-width: 640px;
+    height: auto;
+    display: block;
+    color: var(--sd-text-2);
+}
+.st-sd__map-circle {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+.st-sd__map-loc:hover .st-sd__map-circle { stroke-width: 2.5; }
+.st-sd__map-label { fill: currentColor; font-size: 12px; }
+
 /* 「人物」页三块纵向堆叠：整页上下滚动翻阅，列表不抢占等分高度、不挤在一起 */
 .st-sd__pane[data-pane="people"] {
     overflow-y: auto;

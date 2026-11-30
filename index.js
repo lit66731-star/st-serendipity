@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.6.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.6.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -369,6 +369,8 @@ function freshCharSettings() {
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
         diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
         diaryPending: null,     // 待补的日记 { day, startIdx, endIdx }（生成失败时留着重试）
+        map: [],                // 地图地点 [{ id, name, size, x, y }]（size: 大/中/小，位置/大小自动生成）
+        mapSignature: '',       // 上次建图的地点签名（地点集合变了才重建地图）
         roundsSinceSummary: 0,  // 距上次总结已过的轮数
         lastSummaryIndex: -1,   // 上次总结到的聊天消息下标（-1=尚未总结），用于跨轮总结窗口不丢剧情
         lastCommittedMessageKey: '', // 上次总结锁定的消息身份键（messageSig，重roll/删除后据此精确退回水位线，比下标更稳定）
@@ -415,7 +417,7 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'diary']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'diary', 'map']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
@@ -4036,6 +4038,68 @@ async function processPendingDiary() {
         console.error('[Serendipity] 日记生成失败（第 ' + p.day + ' 天，稍后重试）：', e);
     }
 }
+
+// ---------------- 地图（地点自动布局） ----------------
+function collectMapLocations() {
+    const freq = {};
+    const bump = (name) => { if (name) freq[name] = (freq[name] || 0) + 1; };
+    if (Array.isArray(settings.timeline)) {
+        for (const t of settings.timeline) if (t && typeof t.location === 'string') bump(t.location.trim());
+    }
+    if (typeof settings.storyLocation === 'string') bump(settings.storyLocation.trim());
+    return Object.keys(freq).map(name => ({ name, count: freq[name] }));
+}
+
+function mapSizeFor(count, maxCount) {
+    if (!maxCount) return '小';
+    const r = count / maxCount;
+    if (r >= 0.6) return '大';
+    if (r >= 0.3) return '中';
+    return '小';
+}
+
+function rebuildMap() {
+    const locs = collectMapLocations();
+    locs.sort((a, b) => b.count - a.count);
+    const maxCount = locs.reduce((m, l) => Math.max(m, l.count), 0);
+    const W = 640, H = 360, pad = 46;
+    const n = locs.length;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+    const rows = Math.max(1, Math.ceil(n / cols));
+    const cw = cols > 1 ? (W - pad * 2) / (cols - 1) : 0;
+    const ch = rows > 1 ? (H - pad * 2) / (rows - 1) : 0;
+    settings.map = locs.map((l, i) => {
+        const col = i % cols, row = Math.floor(i / cols);
+        const x = cols === 1 ? W / 2 : pad + col * cw;
+        const y = rows === 1 ? H / 2 : pad + row * ch;
+        return { id: uid(), name: l.name, size: mapSizeFor(l.count, maxCount), x, y };
+    });
+}
+
+function renderMap() {
+    const el = $('#st-serendipity .st-sd__map');
+    if (!el.length) return;
+    const sig = collectMapLocations().map(l => l.name + ':' + l.count).sort().join('|');
+    if (sig !== settings.mapSignature) {
+        rebuildMap();
+        settings.mapSignature = sig;
+        saveSettings();
+    }
+    const locs = Array.isArray(settings.map) ? settings.map : [];
+    if (!locs.length) {
+        el.html('<div class="st-sd__empty">还没有地点。剧情里出现地点后，地图会自动生成。</div>');
+        return;
+    }
+    const radius = { 大: 26, 中: 19, 小: 13 };
+    const parts = locs.map(l => {
+        const r = radius[l.size] || 14;
+        return '<g class="st-sd__map-loc" style="cursor:pointer">' +
+            '<circle cx="' + l.x + '" cy="' + l.y + '" r="' + r + '" class="st-sd__map-circle"/>' +
+            '<text x="' + l.x + '" y="' + (l.y + r + 16) + '" text-anchor="middle" class="st-sd__map-label">' + escapeHtml(l.name) + '</text>' +
+            '</g>';
+    });
+    el.html('<svg viewBox="0 0 640 360" class="st-sd__map-svg" xmlns="http://www.w3.org/2000/svg">' + parts.join('') + '</svg>');
+}
 function closeFloorModal() {
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
     if (overlay.length) overlay.hide();
@@ -5910,6 +5974,7 @@ function buildPanel() {
         <button type="button" class="st-sd__tab" data-tab="censor">屏蔽词</button>
         <button type="button" class="st-sd__tab" data-tab="instruct">指令</button>
         <button type="button" class="st-sd__tab" data-tab="time">时间轴</button>
+        <button type="button" class="st-sd__tab" data-tab="map">地图</button>
         <button type="button" class="st-sd__tab" data-tab="storyline">剧情线</button>
         <button type="button" class="st-sd__tab" data-tab="people">人物</button>
         <button type="button" class="st-sd__tab" data-tab="fore">伏笔</button>
@@ -6042,6 +6107,11 @@ function buildPanel() {
         <div class="st-sd__hint">手动设定时间轴锚点（第X天 + 年月日几时几分 + 地点），下次总结从这里接力推进。下方时间线按「第X天 / 年月日几时几分 / 地点 / 重要事情」不断叠加，可编辑/删除。</div>
         <div class="st-sd__axis-hints"></div>
         <div class="st-sd__axis-list"></div>
+      </div>
+
+      <div class="st-sd__pane" data-pane="map" style="display:none">
+        <div class="st-sd__map"></div>
+        <div class="st-sd__hint">地图随剧情自动生成：从时间轴里收集出现过的地点，按出现频率分配大小（大/中/小），自动布局位置。地点越多，地图越丰富。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="storyline" style="display:none">
@@ -6241,6 +6311,7 @@ function bindPanelEvents() {
         else if (name === 'model') showModelView('overview');
         else if (name === 'summary') renderSummaryStatus();
         else if (name === 'diary') renderDiary();
+        else if (name === 'map') renderMap();
     });
 
     // 读取：读当前页聊天记录，重新计算摘要状态
