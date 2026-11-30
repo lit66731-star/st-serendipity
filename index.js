@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.11.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.12.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -370,6 +370,7 @@ function freshCharSettings() {
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
         trimPrompt: true,       // 发送时裁掉已被剧情历史覆盖的旧楼层（只裁发给模型的副本，聊天正文不动）
         trimKeepFloors: 30,     // 裁剪时保留最近多少层原文
+        pinnedFacts: [],        // 永不遗忘清单 [{ id, text, day, time, src, srcIdx, srcSig, manual }]：每轮必带，不参与压缩
         charChapters: [],       // 剧情历史的上层概要 [{ id, level(1章/2卷/3部), from, to, dayFrom, dayTo, text, srcIds }]：旧摘要合并而成，原摘要不删
         historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
@@ -424,7 +425,7 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'charChapters', 'diary', 'map']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'charChapters', 'pinnedFacts', 'diary', 'map']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
@@ -1540,6 +1541,7 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
             '【世界状态】当前累计的世界状态，严格写成「类别：内容；类别：内容」单行（类别取：物品/日程，内容用顿号分隔；某类别无内容或未变化写「无」，需要清空某类写「空」）',
             '【关系变化】本轮人物关系是否发生明确变化；没有写「无」，有则严格写成「A→B|变化|变化前|变化后|好感变化|当前态度|原因|事件|第X天」单行（A→B=谁对谁；变化如「好感上升/关系升温/产生信任」；好感变化如「+10」「-5」，写不出写「无」；当前态度写不出写「无」；原因与事件写具体剧情；第X天为该变化发生的剧情天数）',
             '【剧情线】当前各剧情线的进展，每条写成「线名|类型|状态|目标|当前进展」一段，多条用「；」分隔；没有明确剧情线写「无」（类型取：主线/支线/感情线/伏笔线；状态取：进行中/已结束/搁置；线名要稳定一致，同一条线每次沿用同一个名字）',
+            '【永记】本段出现的、以后无论过多久都绝不能忘的关键事实（重大转折、确认的关系、生死、重要承诺与约定、纪念日、身份秘密、世界规则），每条一句话并写明第几天，多条用「；」分隔；日常琐事不算，没有写「无」',
         ].join('\n'),
         prompt: transcript,
     };
@@ -2008,6 +2010,46 @@ function extractItems(text) {
     return out;
 }
 // 从总结结果里解析【纪念日】行 → { name, reason } | null
+// 【永记】解析：按「；」拆条，去掉「无」
+function extractPinned(text) {
+    const m = String(text).match(/【永记】\s*([^\n]+)/);
+    if (!m || !m[1]) return [];
+    return m[1].split(/[；;]/).map(x => x.trim()).filter(x => x && x !== '无' && x.length >= 4);
+}
+const PINNED_MAX = 40;
+const pinNorm = (t) => String(t || '').replace(/[\s，。、；;,.!！?？「」“”"'（）()]/g, '');
+// 合并进永不遗忘清单：与已有条目相同或互相包含的不重复记
+function applyPinned(list, src, srcIdx, srcSig) {
+    if (!Array.isArray(settings.pinnedFacts)) settings.pinnedFacts = [];
+    let added = 0;
+    for (const text of list) {
+        const n = pinNorm(text);
+        if (!n) continue;
+        if (settings.pinnedFacts.some(p => { const o = pinNorm(p.text); return o === n || o.includes(n) || n.includes(o); })) continue;
+        settings.pinnedFacts.push({ id: uid(), text: text.slice(0, 120), day: settings.storyDay, time: Date.now(), src, srcIdx, srcSig });
+        added++;
+    }
+    // 超上限时先挤掉最早的自动条目，手动添加的保留
+    while (settings.pinnedFacts.length > PINNED_MAX) {
+        const k = settings.pinnedFacts.findIndex(p => !p.manual);
+        settings.pinnedFacts.splice(k >= 0 ? k : 0, 1);
+    }
+    return added;
+}
+function buildPinnedBlock() {
+    const list = Array.isArray(settings.pinnedFacts) ? settings.pinnedFacts : [];
+    if (!list.length) return '';
+    const lines = [];
+    let used = 0;
+    for (let i = list.length - 1; i >= 0; i--) { // 预算 900 字：从新往旧放
+        const p = list[i];
+        const line = '- ' + (p.day != null && !/第\s*\d+\s*天/.test(p.text) ? '第' + p.day + '天：' : '') + p.text; // 正文里已写明天数就不再加前缀
+        if (used + line.length > 900 && lines.length) break;
+        lines.unshift(line); used += line.length;
+    }
+    return lines.join('\n');
+}
+
 function extractAnniversary(text) {
     const m = String(text).match(/【纪念日】\s*([^\n]+)/);
     if (!m || !m[1]) return null;
@@ -2493,6 +2535,7 @@ function reconcileWithChat() {
     };
     dropStale(settings.permanentMemories);
     dropStale(settings.timeline);
+    dropStale(settings.pinnedFacts);
     // 结构化状态来源失效：人物实体 / 关系线历史条目（P1）只标「待核对」不删除，
     // 避免重roll/删除一条消息连带抹掉其它轮次合并进同一实体的字段或整条关系线的 append-only 历史。
     if (Array.isArray(settings.entities)) {
@@ -2775,6 +2818,8 @@ async function summarizeLastRound() {
             applyRelationshipChange(extractRelationshipChange(result), sigBefore, lastIdx, srcSig);
             // 剧情线：解析并按线名合并（新线追加、已有线更新状态/进展）
             applyStorylines(extractStorylines(result), sigBefore, lastIdx, srcSig);
+            // 永不遗忘：模型挑出的关键事实，去重后存进清单，每轮必带
+            applyPinned(extractPinned(result), sigBefore, lastIdx, srcSig);
             // 角色实体自动登记（开关开启时）：优先用【人物档案】带出年龄/简介/身份域；模型没输出该行时退回只登记【在场人物】名字
             if (settings.autoRegisterEntities) {
                 const infos = extractEntityInfos(result);
@@ -3472,6 +3517,14 @@ function updatePromptInjection() {
         extension_prompt_types.IN_PROMPT,
         0,
     );
+    // 永不遗忘：关键事实每轮必带，不参与压缩
+    const pinned = settings.memoryEnabled ? buildPinnedBlock() : '';
+    setExtensionPrompt(
+        'serendipity_pinned',
+        pinned ? '[Serendipity 永不遗忘]\n以下是故事里无论过去多久都必须记住的事实，任何时候都不得遗忘、违背或改写：\n' + pinned : '',
+        extension_prompt_types.IN_PROMPT,
+        0,
+    );
     // 旧「永久记忆」注入已废弃，显式清空，避免残留
     setExtensionPrompt('serendipity_memory', '', extension_prompt_types.IN_PROMPT, 0);
 
@@ -3940,10 +3993,23 @@ function charHistoryCardHtml(b) {
 let summaryHistoryExpanded = false;
 const SUMMARY_HISTORY_PREVIEW = 6;
 
+function renderPinned() {
+    const list = $('#st-serendipity .st-sd__pin-list');
+    if (!list.length || !settings) return;
+    const pins = Array.isArray(settings.pinnedFacts) ? settings.pinnedFacts : [];
+    $('#st-serendipity .st-sd__pin-count').text(pins.length + ' 条');
+    if (!pins.length) { list.html('<div class="st-sd__floor-empty">还没有。总结时会自动挑出关键事实，也可以手动记下。</div>'); return; }
+    list.html(pins.slice().reverse().map(p => '<div class="st-sd__pin" data-id="' + escapeHtml(String(p.id)) + '">'
+        + '<span class="st-sd__pin-day">' + (p.day != null ? 'DAY ' + String(p.day).padStart(3, '0') : (p.manual ? 'MANUAL' : 'DAY ???')) + '</span>'
+        + '<span class="st-sd__pin-text">' + escapeHtml(p.text) + '</span>'
+        + '<button type="button" class="st-sd__pin-del" data-id="' + escapeHtml(String(p.id)) + '" title="移除" aria-label="移除"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button></div>').join(''));
+}
+
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
     renderTrimState();
+    renderPinned();
     const floors = summaryFloors();
     const blocks = charHistoryBlocks(); // 新→旧
     const doneCount = floors.filter(f => f.status === 'done').length;
@@ -6402,6 +6468,13 @@ function buildPanel() {
         </div>
         <div class="st-sd__hint">一层楼 = 用户 + 角色一轮，开场白并进第一轮。每满 100 层自动做一次详细区间摘要，写进 char history（模型每轮当历史读）；正文不隐藏、不删除。点 #NNN 看该层摘要，点「读取」重新分楼层。</div>
         <div class="st-sd__summary-history"></div>
+        <div class="st-sd__sec"><b>∞</b><h3>永不遗忘</h3><i></i><span class="st-sd__pin-count"></span></div>
+        <div class="st-sd__add-row">
+          <input type="text" class="st-sd__pin-input" placeholder="手动记下一条永远不能忘的事，如「沈昭不能吃杏仁」">
+          <button type="button" class="st-sd__pin-add">记下</button>
+        </div>
+        <div class="st-sd__pin-list"></div>
+        <div class="st-sd__hint">每轮总结时模型会自动挑出关键事实（转折、关系、生死、承诺、纪念日、秘密、规则）写进这里；它们每轮都会发给模型（约 900 字以内），不参与压缩。消息被重新生成或删除时，对应条目会自动撤销。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="diary" style="display:none">
@@ -6743,6 +6816,23 @@ function bindPanelEvents() {
         if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
         renderSummaryStatus();
         toastr.success('已读取当前聊天，共分 ' + summaryFloors().length + ' 层');
+    });
+    // 永不遗忘：手动记下 / 移除
+    const addPin = () => {
+        const inp = panel.find('.st-sd__pin-input');
+        const text = String(inp.val() || '').trim();
+        if (!text) return;
+        if (!Array.isArray(settings.pinnedFacts)) settings.pinnedFacts = [];
+        settings.pinnedFacts.push({ id: uid(), text: text.slice(0, 120), day: settings.storyDay, time: Date.now(), manual: true });
+        inp.val('');
+        saveSettings(); updatePromptInjection(); renderPinned();
+    };
+    panel.on('click', '.st-sd__pin-add', addPin);
+    panel.on('keydown', '.st-sd__pin-input', (e) => { if (e.key === 'Enter') addPin(); });
+    panel.on('click', '.st-sd__pin-del', function () {
+        const id = String($(this).attr('data-id'));
+        settings.pinnedFacts = (settings.pinnedFacts || []).filter(p => String(p.id) !== id);
+        saveSettings(); updatePromptInjection(); renderPinned();
     });
     // 剧情历史注入预算
     panel.on('change', '.st-sd__hist-budget', function () {
