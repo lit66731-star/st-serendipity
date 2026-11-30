@@ -26,7 +26,7 @@ import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fade
 import { mountInkFx } from './src/ink-fx.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.7.3'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3713,31 +3713,35 @@ function renderStoryTime() {
         return;
     }
 
-    const editBtn = '<button type="button" class="st-sd__story-edit" title="修改当前剧情时间锚点">编辑</button>';
-    const day = settings.storyDay != null ? ('第 ' + settings.storyDay + ' 天') : '';
-    const time = settings.storyTime ? escapeHtml(settings.storyTime) : '';
-    let hero = time || day || '';
-    const metaParts = [day, settings.storyPeriod, settings.storyLocation].filter(Boolean);
-    if (hero === day) { // 主角时间用了「第X天」时，副行不再重复它
-        const i = metaParts.indexOf(day);
-        if (i >= 0) metaParts.splice(i, 1);
-    }
-    if (!hero) {
-        el.html(`<div class="st-sd__story-eyebrow">STORY TIME${editBtn}</div>
-            <div class="st-sd__story-hero is-empty">尚未开始</div>
-            <div class="st-sd__story-meta"><span>等待首次总结，时间锚点会从这里自动推进</span></div>`);
+    const editBtn = '<button type="button" class="st-sd__story-edit" title="修改当前剧情时间锚点">EDIT · 编辑</button>';
+    const day = settings.storyDay != null ? settings.storyDay : null;
+    const time = settings.storyTime || '';
+    const period = settings.storyPeriod || '';
+    const eyebrow = '<div class="st-sd__story-eyebrow"><span>STORY TIME' + (day != null ? ' · DAY ' + String(day).padStart(3, '0') : '') + '</span>' + editBtn + '</div>';
+    if (day == null && !time) {
+        el.html(eyebrow + '<div class="st-sd__story-hero is-empty">尚未开始</div>' +
+            '<div class="st-sd__story-meta"><span>等待首次总结，时间锚点会从这里自动推进</span></div>');
         return;
     }
+    // 夜间时段画月亮，其余画太阳（纯线稿）
+    const night = /夜|深夜|凌晨|傍晚|黄昏/.test(period + time);
+    const icon = night
+        ? '<svg class="st-sd__story-icon" viewBox="0 0 44 44" aria-hidden="true"><path d="M27 10a12 12 0 1 0 8 20 10 10 0 0 1-8-20z"/><path d="M33 12l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/><path d="M4 38h36" stroke-dasharray="2 3"/></svg>'
+        : '<svg class="st-sd__story-icon" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="24" r="8"/><path d="M4 24h6M34 24h6M22 7v6M9.6 11.6l4.2 4.2M34.4 11.6l-4.2 4.2"/><path d="M4 36h36" stroke-dasharray="2 3"/></svg>';
+    const hero = day != null
+        ? '<strong>第 ' + day + ' 天</strong>'
+        : '<strong class="is-text">' + escapeHtml(time) + '</strong>';
+    const sub = day != null && time ? '<div class="st-sd__story-clock">' + escapeHtml(time) + '</div>' : '';
+    const metaParts = [period, settings.storyLocation].filter(Boolean);
     const metaHtml = metaParts.length
-        ? '<div class="st-sd__story-meta">' + metaParts.map(s => `<span>${escapeHtml(s)}</span>`).join('<span class="st-sd__story-dot">·</span>') + '</div>'
+        ? '<div class="st-sd__story-meta">' + metaParts.map(x => '<span>' + escapeHtml(x) + '</span>').join('') + '</div>'
         : '';
     const pj = settings.pendingJump;
     const jumpHtml = pj
         ? `<div class="st-sd__jump"><div class="st-sd__jump-text">待确认：时间想从第 ${pj.from} 天跳到第 ${pj.day} 天${pj.location ? '（' + escapeHtml(pj.location) + '）' : ''}，尚未生效</div>
             <div class="st-sd__jump-btns"><button class="st-sd__jump-ok">采用</button><button class="st-sd__jump-no">忽略</button></div></div>`
         : '';
-    el.html(`<div class="st-sd__story-eyebrow">STORY TIME${editBtn}</div>
-        <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
+    el.html(eyebrow + icon + '<div class="st-sd__story-hero">' + hero + '</div>' + sub + metaHtml + jumpHtml);
 }
 
 // 剧情历史区块（char history）：每 100 层一段详细摘要（新→旧）+ 手动补记（from/to 为空）
@@ -5983,15 +5987,18 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="memory" style="display:none">
         <div class="st-sd__story-time"></div>
+        <div class="st-sd__sec"><b>01</b><h3>自动记忆</h3><i></i></div>
         <div class="st-sd__toolbar">
-          <span class="st-sd__label">自动记忆</span>
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__mem-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">每轮结束后自动做结构化总结</span>
           <button type="button" class="st-sd__export">导出</button>
         </div>
+        <div class="st-sd__sec"><b>02</b><h3>手动补记</h3><i></i></div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__note-input" placeholder="手动补记一条剧情历史（立刻记下某个设定/事件，写进 char history）">
           <button type="button" class="st-sd__add-note">补记</button>
         </div>
+        <div class="st-sd__sec"><b>03</b><h3>世界书归档</h3><i></i></div>
         <div class="st-sd__world-row">
           <input type="text" class="st-sd__world-search" placeholder="搜索世界书（空格分隔多个关键词，回车选中第一个）" autocomplete="off">
           <select class="st-sd__world-select" title="选择要注入记忆的世界书"></select>
@@ -6004,6 +6011,7 @@ function buildPanel() {
           <span class="st-sd__vec-label">归档用向量召回</span>
         </div>
         <div class="st-sd__world-alert" style="display:none"></div>
+        <div class="st-sd__sec"><b>04</b><h3>备份</h3><i></i></div>
         <div class="st-sd__reset-row">
           <button type="button" class="st-sd__backup-export">导出备份</button>
           <button type="button" class="st-sd__backup-import">导入备份</button>

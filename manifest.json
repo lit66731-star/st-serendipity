@@ -3,7 +3,7 @@
     "display_name": "Serendipity",
     "description": "自动剧情结构化总结 + 剧情时间线 + 人物（NPC 档案 + 情感线/关系轨迹 + 物品日程）+ 剧情一致性检查 + 伏笔管理 + 屏蔽词 + 指令 + 手动补记 + 本地语义召回（自建 embeddings + 本地余弦，不依赖酒馆向量存储）+ 剧情历史（每 100 层自动区间摘要滚动写进 char history，正文不隐藏；插件 API 统一，绝不回退聊天 API）+ 日记（跟随剧情时间，SVG 线条书架展示）+ 地图（地点按频率自动分配大小与位置）+ 一键清空，入口在扩展菜单，白纸墨线面板（粒子 + 线框）。",
     "author": "cc_test",
-    "version": "2.7.2",
+    "version": "2.7.3",
     "loading_order": 100,
     "requires": [],
     "optional": [],

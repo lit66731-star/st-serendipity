@@ -268,35 +268,42 @@
     margin-bottom: 16px;
 }
 .st-sd__label {
-    font-size: 12px;
-    font-weight: 600;
- color: var(--sd-text) !important;
-    letter-spacing: 0.2px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--sd-text-2) !important;
+    letter-spacing: 0.06em;
 }
 
-/* ============ 按钮层级：Primary（深色）/ Secondary（透明+细线）/ Destructive（克制） ============ */
+/* ============ 按钮层级：主操作 = 实墨描边（悬停反白）/ 次级 = 淡线框 / 危险 = 红色虚线字 ============ */
 .st-sd__summarize, .st-sd__inject-world, .st-sd__check-run, .st-sd__check-fix,
 .st-sd__add-note, .st-sd__add-word, .st-sd__add-instr, .st-sd__api-save, .st-sd__embed-api-save,
 .st-sd__world-add, .st-sd__fore-add, .st-sd__axis-save {
-    border: 1px solid var(--sd-primary);
-    background: var(--sd-primary);
- color: var(--sd-on-primary) !important;
-    border-radius: var(--sd-r);
-    height: 34px;
-    padding: 0 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid var(--sd-text);
+    background: transparent;
+    color: var(--sd-text) !important;
+    border-radius: 0;
+    height: 36px;
+    padding: 0 18px;
     font-size: 12.5px;
-    font-weight: 550;
+    font-weight: 400;
+    letter-spacing: 0.14em;
     cursor: pointer;
     box-sizing: border-box;
-    transition: background 0.15s, border-color 0.15s, transform 0.05s;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    transition: background 0.2s, color 0.2s, transform 0.1s;
 }
 .st-sd__summarize { margin-left: auto; }
 .st-sd__check-run { margin-left: auto; }
 .st-sd__summarize:hover, .st-sd__inject-world:hover, .st-sd__check-run:hover, .st-sd__check-fix:hover,
 .st-sd__add-note:hover, .st-sd__add-word:hover, .st-sd__add-instr:hover, .st-sd__api-save:hover, .st-sd__embed-api-save:hover,
 .st-sd__world-add:hover, .st-sd__fore-add:hover, .st-sd__axis-save:hover {
-    background: var(--sd-primary-hover);
-    border-color: var(--sd-primary-hover);
+    background: var(--sd-text);
+    color: var(--sd-bg) !important;
 }
 .st-sd__summarize:active, .st-sd__inject-world:active, .st-sd__check-run:active, .st-sd__check-fix:active,
 .st-sd__add-note:active, .st-sd__add-word:active, .st-sd__add-instr:active, .st-sd__api-save:active, .st-sd__embed-api-save:active,
@@ -332,17 +339,19 @@
 .st-sd__single-summary:hover { background: var(--sd-text); color: var(--sd-bg) !important; }
 .st-sd__single-summary:hover svg { transform: translateX(3px); }
 
-/* 危险操作：克制的警示色，做成底部文字链接 */
+/* 危险操作：红色小字 + 虚线下划线 */
 .st-sd__reset {
     border: none;
+    border-bottom: 1px dashed currentColor;
     background: transparent;
- color: var(--sd-danger) !important;
+    color: var(--sd-danger) !important;
     padding: 2px 0;
     font-size: 12px;
+    letter-spacing: 0.1em;
     cursor: pointer;
-    transition: opacity 0.15s;
+    transition: opacity 0.2s;
 }
-.st-sd__reset:hover { opacity: 0.75; text-decoration: underline; }
+.st-sd__reset:hover { opacity: 0.7; }
 
 /* 长期记忆满 10 时提醒归档的脉冲 */
 .st-sd__inject-world--hint {
@@ -426,11 +435,11 @@
 .st-sd__fore--edit .st-sd__memory-actions,
 .st-sd__sl--edit .st-sd__memory-actions { opacity: 1; }
 
-/* ============ 开关 ============ */
+/* ============ 开关：线稿（轨道细线 + 空心圆钮，开启后描墨并点上圆心） ============ */
 .st-sd__switch {
     position: relative;
     display: inline-block;
-    width: 36px;
+    width: 40px;
     height: 20px;
     flex: 0 0 auto;
 }
@@ -438,22 +447,28 @@
 .st-sd__switch-slider {
     position: absolute;
     cursor: pointer;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background: var(--sd-border-2);
+    inset: 0;
+    background: transparent;
+    border: 1px solid var(--sd-border-2);
     border-radius: 20px;
-    transition: background 0.2s;
+    transition: border-color 0.3s;
 }
 .st-sd__switch-slider::before {
     content: '';
     position: absolute;
-    width: 16px; height: 16px;
-    left: 2px; top: 2px;
-    background: #FFFFFF;
+    width: 12px; height: 12px;
+    left: 3px; top: 3px;
+    border: 1px solid var(--sd-text-3);
     border-radius: 50%;
-    transition: transform 0.2s;
+    background: transparent;
+    transition: transform 0.35s cubic-bezier(.6,.05,.2,1), border-color 0.3s, background 0.3s;
 }
-.st-sd__switch input:checked + .st-sd__switch-slider { background: var(--sd-primary); }
-.st-sd__switch input:checked + .st-sd__switch-slider::before { transform: translateX(16px); }
+.st-sd__switch input:checked + .st-sd__switch-slider { border-color: var(--sd-text); background: transparent; }
+.st-sd__switch input:checked + .st-sd__switch-slider::before {
+    transform: translateX(20px);
+    border-color: var(--sd-text);
+    background: radial-gradient(circle, var(--sd-text) 0 2px, transparent 2.5px);
+}
 
 /* ============ 输入框（统一） ============ */
 .st-sd__every-input, .st-sd__summary-max-input, .st-sd__word-input, .st-sd__note-input, .st-sd__instr-input, .st-sd__api-input,
@@ -471,15 +486,16 @@
 .st-sd__sl-title, .st-sd__sl-kind, .st-sd__sl-status, .st-sd__sl-goal,
 .st-sd__sl-e-title, .st-sd__sl-e-kind, .st-sd__sl-e-status, .st-sd__sl-e-goal {
     border: 1px solid var(--sd-border-2);
-    border-radius: var(--sd-r);
-    height: 34px;
+    border-radius: 0;
+    height: 36px;
     padding: 0 12px;
     font-size: 12.5px;
+    letter-spacing: 0.02em;
  color: var(--sd-text) !important;
     background: var(--sd-surface);
     outline: none;
     box-sizing: border-box;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition: border-color 0.2s;
 }
 .st-sd__every-input:focus, .st-sd__summary-max-input:focus, .st-sd__word-input:focus, .st-sd__note-input:focus, .st-sd__api-input:focus,
 .st-sd__instr-input:focus, .st-sd__axis-day:focus, .st-sd__axis-time:focus,
@@ -495,8 +511,7 @@
 .st-sd__recall-inject-budget:focus, .st-sd__recall-world-search:focus,
 .st-sd__sl-title:focus, .st-sd__sl-kind:focus, .st-sd__sl-status:focus, .st-sd__sl-goal:focus,
 .st-sd__sl-e-title:focus, .st-sd__sl-e-kind:focus, .st-sd__sl-e-status:focus, .st-sd__sl-e-goal:focus {
-    border-color: var(--sd-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--sd-accent) 25%, transparent);
+    border-color: var(--sd-text);
 }
 .st-sd__world-select, .st-sd__world-cat, .st-sd__recall-world, .st-sd__sl-kind, .st-sd__sl-status, .st-sd__sl-e-kind, .st-sd__sl-e-status { background: var(--sd-surface); cursor: pointer; }
 
@@ -506,7 +521,7 @@
     min-height: 120px;
     box-sizing: border-box;
     border: 1px solid var(--sd-border-2);
-    border-radius: var(--sd-r);
+    border-radius: 0;
     padding: 10px 12px;
     font-family: inherit;
     font-size: 13px;
@@ -518,7 +533,7 @@
     white-space: pre-wrap;
     word-break: break-word;
 }
-.st-sd__memory-edit-text:focus { border-color: var(--sd-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sd-accent) 25%, transparent); }
+.st-sd__memory-edit-text:focus { border-color: var(--sd-text); }
 
 /* ============ 通用行 / 提示 ============ */
 .st-sd__add-row { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -813,14 +828,15 @@
 .st-sd__recall-index-state { flex: 1; min-width: 0; font-size: 12px; color: var(--sd-text-2) !important; line-height: 1.5; }
 .st-sd__world-alert {
     display: none;
-    background: var(--sd-warn-bg);
-    border: 1px solid var(--sd-border-2);
- color: var(--sd-warn) !important;
-    border-radius: var(--sd-r);
-    padding: 10px 12px;
+    background: transparent;
+    border: 1px dashed var(--sd-warn);
+    border-left: 2px solid var(--sd-warn);
+    color: var(--sd-warn) !important;
+    border-radius: 0;
+    padding: 10px 14px;
     font-size: 12px;
-    line-height: 1.6;
-    margin-bottom: 12px;
+    line-height: 1.7;
+    margin: 4px 0 12px;
 }
 .st-sd__hint {
     margin-top: 14px;
@@ -839,71 +855,111 @@
     line-height: 1.7;
 }
 
-/* ============ 当前剧情时间（视觉核心：剧情时间锚点） ============ */
+/* ============ 剧情时间卡：四角角标 + 衬线大字「第 X 天」+ 等宽时钟 + 菱形元信息 + 线稿日月 ============ */
 .st-sd__story-time {
+    --c: var(--sd-text);
+    position: relative;
     border: 1px solid var(--sd-border);
-    border-left: 2px solid var(--sd-accent);
-    border-radius: var(--sd-r-lg);
-    background: var(--sd-surface);
-    padding: 16px 18px 15px;
-    margin-bottom: 18px;
+    border-radius: 0;
+    background:
+        linear-gradient(var(--c),var(--c)) 0 0 / 12px 1px no-repeat, linear-gradient(var(--c),var(--c)) 0 0 / 1px 12px no-repeat,
+        linear-gradient(var(--c),var(--c)) 100% 0 / 12px 1px no-repeat, linear-gradient(var(--c),var(--c)) 100% 0 / 1px 12px no-repeat,
+        linear-gradient(var(--c),var(--c)) 0 100% / 12px 1px no-repeat, linear-gradient(var(--c),var(--c)) 0 100% / 1px 12px no-repeat,
+        linear-gradient(var(--c),var(--c)) 100% 100% / 12px 1px no-repeat, linear-gradient(var(--c),var(--c)) 100% 100% / 1px 12px no-repeat,
+        var(--sd-surface);
+    padding: 18px 22px 18px;
+    margin-bottom: 26px;
+    transition: background-size 0.5s cubic-bezier(.6,.05,.2,1);
 }
-.st-sd__story-eyebrow {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.18em;
- color: var(--sd-accent-deep) !important;
-    margin-bottom: 9px;
+.st-sd__story-time:hover {
+    background-size: 24px 1px, 1px 24px, 24px 1px, 1px 24px, 24px 1px, 1px 24px, 24px 1px, 1px 24px, auto;
 }
-.st-sd__story-hero {
-    font-family: var(--sd-serif);
-    font-size: 23px;
-    font-weight: 400;
-    letter-spacing: 0.01em;
-    line-height: 1.3;
- color: var(--sd-text) !important;
-    word-break: break-word;
-}
-.st-sd__story-hero.is-empty {
- color: var(--sd-text-3) !important;
-    font-size: 17px;
-}
-.st-sd__story-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 11px;
-    font-size: 12px;
- color: var(--sd-text-2) !important;
-}
-.st-sd__story-dot { color: var(--sd-text-3) !important; }
-/* 剧情时间锚点：标题行右上角编辑按钮 + 内联编辑表单 */
 .st-sd__story-eyebrow {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    font: 10px var(--sd-mono);
+    letter-spacing: 0.24em;
+    color: var(--sd-text-2) !important;
+    margin-bottom: 12px;
 }
+.st-sd__story-eyebrow > span { color: var(--sd-text-2) !important; }
+.st-sd__story-icon {
+    position: absolute;
+    right: 22px;
+    top: 40px;
+    width: 46px;
+    height: 46px;
+}
+.st-sd__story-icon * { fill: none; stroke: var(--sd-text); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-sd__story-hero {
+    padding-right: 60px;
+    color: var(--sd-text) !important;
+    word-break: break-word;
+}
+.st-sd__story-hero strong {
+    font-family: var(--sd-serif);
+    font-size: 44px;
+    font-weight: 400;
+    line-height: 1.05;
+    letter-spacing: 0.02em;
+    color: var(--sd-text) !important;
+}
+.st-sd__story-hero strong.is-text { font-size: 24px; line-height: 1.3; }
+.st-sd__story-hero.is-empty {
+    font-family: var(--sd-serif);
+    font-size: 26px;
+    color: var(--sd-text-3) !important;
+}
+.st-sd__story-clock {
+    margin-top: 10px;
+    font: 12px var(--sd-mono);
+    letter-spacing: 0.08em;
+    color: var(--sd-text) !important;
+}
+.st-sd__story-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    margin-top: 10px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--sd-text-2) !important;
+}
+.st-sd__story-meta span { color: var(--sd-text-2) !important; }
+.st-sd__story-meta span::before {
+    content: "";
+    display: inline-block;
+    width: 4px;
+    height: 4px;
+    margin-right: 8px;
+    border: 1px solid var(--sd-text-2);
+    transform: rotate(45deg) translateY(-2px);
+}
+.st-sd__story-dot { color: var(--sd-text-3) !important; }
 .st-sd__story-edit {
     border: none;
+    border-bottom: 1px dashed var(--sd-border-2);
     background: transparent;
- color: var(--sd-text-3) !important;
-    font-size: 11px;
-    letter-spacing: normal;
+    color: var(--sd-text-3) !important;
+    font: 10px var(--sd-mono);
+    letter-spacing: 0.16em;
     cursor: pointer;
-    border-radius: var(--sd-r-sm);
-    padding: 3px 7px;
-    transition: color 0.15s, background 0.15s;
+    border-radius: 0;
+    padding: 1px 0;
+    transition: color 0.2s, border-color 0.2s;
 }
-.st-sd__story-edit:hover { color: var(--sd-text) !important; background: var(--sd-surface-2); }
-.st-sd__story-edit-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.st-sd__story-edit:hover { color: var(--sd-text) !important; border-bottom-color: var(--sd-text); }
+.st-sd__story-edit-row { display: flex; gap: 8px; margin-bottom: 8px; }
 .st-sd__story-day-label {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    font-size: 12px;
- color: var(--sd-text-2) !important;
+    gap: 6px;
+    font-family: var(--sd-serif);
+    font-size: 14px;
+    color: var(--sd-text) !important;
     white-space: nowrap;
 }
 .st-sd__story-e-day,
@@ -911,49 +967,49 @@
 .st-sd__story-e-loc,
 .st-sd__story-e-period {
     border: 1px solid var(--sd-border-2);
-    border-radius: var(--sd-r);
-    height: 34px;
+    border-radius: 0;
+    height: 36px;
     padding: 0 12px;
     font-size: 12.5px;
- color: var(--sd-text) !important;
+    color: var(--sd-text) !important;
     background: var(--sd-surface);
     outline: none;
     box-sizing: border-box;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition: border-color 0.2s;
 }
 .st-sd__story-e-day { width: 84px; flex: 0 0 auto; }
-.st-sd__story-e-time { flex: 1; min-width: 0; }
+.st-sd__story-e-time { flex: 1; min-width: 0; font-family: var(--sd-mono); }
 .st-sd__story-e-loc { flex: 1; min-width: 0; }
 .st-sd__story-e-period { flex: 1; min-width: 0; }
 .st-sd__story-e-day:focus,
 .st-sd__story-e-time:focus,
 .st-sd__story-e-loc:focus,
-.st-sd__story-e-period:focus {
-    border-color: var(--sd-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--sd-accent) 25%, transparent);
-}
-.st-sd__story-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.st-sd__story-e-period:focus { border-color: var(--sd-text); }
+.st-sd__story-edit-actions { display: flex; gap: 14px; justify-content: flex-end; align-items: center; margin-top: 4px; }
 .st-sd__story-save {
-    border: 1px solid var(--sd-primary);
-    background: var(--sd-primary);
- color: var(--sd-on-primary) !important;
-    font-size: 11px;
-    font-weight: 550;
+    border: 1px solid var(--sd-text);
+    background: transparent;
+    color: var(--sd-text) !important;
+    font-size: 12px;
+    letter-spacing: 0.14em;
     cursor: pointer;
-    border-radius: var(--sd-r-sm);
-    padding: 3px 10px;
-    transition: background 0.15s;
+    border-radius: 0;
+    height: 32px;
+    padding: 0 16px;
+    transition: background 0.2s, color 0.2s;
 }
-.st-sd__story-save:hover { background: var(--sd-primary-hover); }
+.st-sd__story-save:hover { background: var(--sd-text); color: var(--sd-bg) !important; }
 .st-sd__story-cancel {
     border: none;
+    border-bottom: 1px dashed var(--sd-border-2);
     background: transparent;
- color: var(--sd-text-3) !important;
-    font-size: 11px;
+    color: var(--sd-text-3) !important;
+    font-size: 12px;
+    letter-spacing: 0.1em;
     cursor: pointer;
-    border-radius: var(--sd-r-sm);
-    padding: 3px 10px;
-    transition: color 0.15s, background 0.15s;
+    border-radius: 0;
+    padding: 2px 0;
+    transition: color 0.2s;
 }
 .st-sd__story-cancel:hover { color: var(--sd-text) !important; }
 
@@ -2028,10 +2084,17 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 
 /* 备份 / 恢复 */
 .st-sd__backup-export, .st-sd__backup-import {
-    border: none; background: transparent; padding: 2px 0; font-size: 12px; cursor: pointer;
- color: var(--sd-accent-deep) !important; text-decoration: underline; text-underline-offset: 3px;
+    border: none;
+    border-bottom: 1px dashed var(--sd-border-2);
+    background: transparent;
+    padding: 2px 0;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    color: var(--sd-text-2) !important;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
 }
-.st-sd__backup-export:hover, .st-sd__backup-import:hover { opacity: 0.75; }
+.st-sd__backup-export:hover, .st-sd__backup-import:hover { color: var(--sd-text) !important; border-bottom-color: var(--sd-text); }
 
 /* 插件更新提醒 */
 .st-sd__chk-update {
@@ -2066,11 +2129,12 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 /* 酒馆提示（toastr）要盖在面板之上，否则面板打开时看不到提示/更新提醒 */
 #toast-container { z-index: 2147483600 !important; }
 
-.st-sd__jump { margin-top: 10px; padding: 8px 10px; border-radius: var(--sd-r-lg); background: var(--sd-warn-bg); border: 1px solid var(--sd-warn); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
-.st-sd__jump-text { font-size: 12px; line-height: 1.5; flex: 1 1 160px; }
-.st-sd__jump-btns { display: flex; gap: 6px; }
-.st-sd__jump-btns button { padding: 3px 12px; border-radius: var(--sd-r); border: 1px solid rgba(128, 128, 128, 0.5); background: transparent; color: inherit !important; cursor: pointer; font-size: 12px; }
-.st-sd__jump-btns .st-sd__jump-ok { background: var(--sd-warn-bg); border-color: var(--sd-warn); color: var(--sd-warn) !important; font-weight: 600; }
+.st-sd__jump { margin-top: 14px; padding: 10px 14px; border-radius: 0; background: transparent; border: 1px dashed var(--sd-warn); border-left: 2px solid var(--sd-warn); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; justify-content: space-between; }
+.st-sd__jump-text { font-size: 12px; line-height: 1.6; flex: 1 1 160px; color: var(--sd-warn) !important; }
+.st-sd__jump-btns { display: flex; gap: 8px; }
+.st-sd__jump-btns button { height: 30px; padding: 0 14px; border-radius: 0; border: 1px solid var(--sd-border-2); background: transparent; color: var(--sd-text-2) !important; cursor: pointer; font-size: 12px; letter-spacing: 0.1em; }
+.st-sd__jump-btns .st-sd__jump-ok { border-color: var(--sd-warn); color: var(--sd-warn) !important; }
+.st-sd__jump-btns button:hover { border-color: var(--sd-text); color: var(--sd-text) !important; }
 
 /* —— 头部：绑定角色行 —— */
 .st-sd__bindrow { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -2238,3 +2302,8 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
     font: 9px var(--sd-mono);
     letter-spacing: 0.12em;
 }
+
+/* 记忆页：工具行里「导出」靠右 */
+.st-sd__pane[data-pane="memory"] .st-sd__toolbar .st-sd__export { margin-left: auto; }
+.st-sd__pane[data-pane="memory"] .st-sd__world-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.st-sd__pane[data-pane="memory"] .st-sd__world-row .st-sd__world-search { margin-bottom: 0; }
