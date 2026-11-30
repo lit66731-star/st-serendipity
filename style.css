@@ -194,6 +194,7 @@
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    flex-shrink: 0;
     padding: 0 26px;
     border-bottom: 1px solid var(--sd-border);
 }
@@ -618,58 +619,55 @@
 /* ============ 模型选择弹窗 ============ */
 .st-sd__model-search {
     width: 100%;
-    box-sizing: border-box;
-    border: 1px solid var(--sd-border-2);
-    border-radius: var(--sd-r);
-    height: 34px;
+    height: 38px;
     padding: 0 12px;
-    font-size: 12.5px;
-    color: var(--sd-text) !important;
-    background: var(--sd-surface);
+    font: 12px var(--sd-mono);
+    letter-spacing: 0.02em;
+    margin: 6px 0 12px;
+    border: 1px solid var(--sd-border-2);
+    border-radius: 0;
     outline: none;
-    margin-bottom: 12px;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    box-sizing: border-box;
 }
-.st-sd__model-search:focus { border-color: var(--sd-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sd-accent) 25%, transparent); }
+.st-sd__model-search:focus { border-color: var(--sd-text); }
 .st-sd__model-list {
-    max-height: 320px;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin-bottom: 12px;
+    max-height: 52vh;
+    overflow-y: auto;
+    border-top: 1px solid var(--sd-border);
 }
 .st-sd__model-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     width: 100%;
     text-align: left;
-    background: var(--sd-surface);
-    border: 1px solid var(--sd-border-2);
-    border-radius: var(--sd-r);
-    padding: 9px 12px;
-    font-size: 12.5px;
+    padding: 10px 10px 10px 14px;
+    border: none;
+    border-bottom: 1px solid var(--sd-border);
+    border-radius: 0;
+    background: transparent;
+    font: 12px var(--sd-mono);
     color: var(--sd-text) !important;
     cursor: pointer;
-    box-sizing: border-box;
-    word-break: break-all;
-    transition: border-color 0.15s, background 0.15s;
+    position: relative;
+    transition: background 0.2s, padding 0.25s;
 }
-.st-sd__model-item:hover { border-color: var(--sd-accent); background: var(--sd-surface-2); }
-.st-sd__model-item-id { flex: 1; min-width: 0; }
+.st-sd__model-item::before { content: ""; position: absolute; left: 0; top: 50%; width: 0; height: 1px; background: var(--sd-text); transition: width 0.25s; }
+.st-sd__model-item:hover { background: var(--sd-surface-2); padding-left: 22px; }
+.st-sd__model-item:hover::before { width: 12px; }
+.st-sd__model-item-id { flex: 1; min-width: 0; word-break: break-all; }
 .st-sd__model-item-tag {
     flex: 0 0 auto;
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 10px;
-    background: var(--sd-accent-bg);
-    color: var(--sd-accent-deep) !important;
-    white-space: nowrap;
+    font: 10px var(--sd-sans);
+    letter-spacing: 0.1em;
+    padding: 1px 6px;
+    border: 1px solid var(--sd-text);
+    background: transparent;
+    color: var(--sd-text) !important;
 }
-.st-sd__model-item-tag--warn { background: var(--sd-danger-bg); color: var(--sd-danger) !important; }
+.st-sd__model-item-tag--warn { border-style: dashed; border-color: var(--sd-danger); background: transparent; color: var(--sd-danger) !important; }
 .st-sd__model-empty {
     padding: 18px 8px;
     text-align: center;
@@ -743,19 +741,26 @@
 /* 调参：卡片内网格，名称在上、输入框居中、一行小字说明 */
 .st-sd__tune {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-    padding: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0;
     margin-bottom: 12px;
-    border: 1px solid var(--sd-border);
-    border-radius: var(--sd-r-lg);
-    background: var(--sd-surface);
+    border-top: 1px solid var(--sd-border);
+    border-left: 1px solid var(--sd-border);
 }
 .st-sd__tune--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.st-sd__tune-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; }
-.st-sd__tune-name { font-size: 12px; color: var(--sd-text) !important; font-weight: 500; }
-.st-sd__tune-cell input { width: 100%; text-align: center; }
-.st-sd__tune-sub { font-size: 10.5px; color: var(--sd-text-3) !important; line-height: 1.4; }
+.st-sd__tune-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 12px 14px;
+    border-right: 1px solid var(--sd-border);
+    border-bottom: 1px solid var(--sd-border);
+}
+.st-sd__tune-name { font: 400 13px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text) !important; }
+.st-sd__tune-cell input { width: 100%; text-align: left; font-family: var(--sd-mono) !important; }
+.st-sd__tune-sub { font-size: 10.5px; color: var(--sd-text-3) !important; line-height: 1.5; }
 @media (max-width: 640px) { .st-sd__tune { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* 折叠说明：默认只露一个小小的「说明」，需要时再展开 */
 .st-sd__note { margin: 10px 0 6px; font-size: 11px; color: var(--sd-text-3) !important; line-height: 1.7; }
@@ -2162,76 +2167,180 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
     background-color: #ffffff !important;
 }
 
-/* ============ 模型管理页（Phase 7） ============ */
+/* ============ 模型管理页：子页签墨线 + 任务角标卡片 + 发丝行 ============ */
 .st-sd__subnav {
+    position: relative;
     display: flex;
     flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
-    scrollbar-width: thin;
-    gap: 4px;
-    margin-bottom: 16px;
-    padding-bottom: 10px;
+    scrollbar-width: none;
+    gap: 0;
+    flex-shrink: 0;            /* 横向滚动容器在竖向 flex 里会被压成 0 高，锁住 */
+    margin: 0 0 24px;
     border-bottom: 1px solid var(--sd-border);
 }
+.st-sd__subnav::-webkit-scrollbar { display: none; }
 .st-sd__subtab {
+    flex: 0 0 auto;
     background: none;
-    border: 1px solid transparent;
-    border-radius: var(--sd-r);
-    padding: 5px 12px;
-    font-size: 12.5px;
+    border: none;
+    border-radius: 0;
+    padding: 6px 12px 11px;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
     cursor: pointer;
     color: var(--sd-text-3) !important;
-    transition: color 0.15s, background 0.15s, border-color 0.15s;
+    transition: color 0.25s;
 }
-.st-sd__subtab:hover { color: var(--sd-text-2) !important; background: var(--sd-surface-2); }
-.st-sd__subtab.is-active {
+.st-sd__subtab:first-child { padding-left: 0; }
+.st-sd__subtab:hover, .st-sd__subtab.is-active { color: var(--sd-text) !important; background: none; font-weight: 400; }
+.st-sd__mview { max-width: 980px; }
+
+/* 总览：三张任务卡（四角角标 + 线稿图标 + 等宽模型名 + 状态签） */
+.st-sd__mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.st-sd__mcard {
+    --c: var(--sd-text);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 18px 14px;
+    border: 1px solid var(--sd-border);
+    background:
+        linear-gradient(var(--c),var(--c)) 0 0 / 10px 1px no-repeat, linear-gradient(var(--c),var(--c)) 0 0 / 1px 10px no-repeat,
+        linear-gradient(var(--c),var(--c)) 100% 0 / 10px 1px no-repeat, linear-gradient(var(--c),var(--c)) 100% 0 / 1px 10px no-repeat,
+        linear-gradient(var(--c),var(--c)) 0 100% / 10px 1px no-repeat, linear-gradient(var(--c),var(--c)) 0 100% / 1px 10px no-repeat,
+        linear-gradient(var(--c),var(--c)) 100% 100% / 10px 1px no-repeat, linear-gradient(var(--c),var(--c)) 100% 100% / 1px 10px no-repeat,
+        var(--sd-surface);
+    transition: background-size 0.45s cubic-bezier(.6,.05,.2,1);
+}
+.st-sd__mcard:hover { background-size: 22px 1px, 1px 22px, 22px 1px, 1px 22px, 22px 1px, 1px 22px, 22px 1px, 1px 22px, auto; }
+.st-sd__mcard.is-empty { --c: var(--sd-danger); }
+.st-sd__mcard-k { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 10px var(--sd-mono); letter-spacing: 0.2em; color: var(--sd-text-2) !important; }
+.st-sd__mcard-k > span { color: var(--sd-text-2) !important; }
+.st-sd__mcard-state {
+    font: 10.5px var(--sd-sans);
+    letter-spacing: 0.1em;
+    padding: 1px 7px;
+    border: 1px solid var(--sd-text);
     color: var(--sd-text) !important;
-    background: var(--sd-accent-bg);
-    border-color: var(--sd-border);
-    font-weight: 600;
 }
-.st-sd__mview { max-width: 760px; }
-.st-sd__mrows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.st-sd__mcard.is-legacy .st-sd__mcard-state { border-style: dashed; border-color: var(--sd-border-2); color: var(--sd-text-2) !important; }
+.st-sd__mcard.is-empty .st-sd__mcard-state { border-style: dashed; border-color: var(--sd-danger); color: var(--sd-danger) !important; }
+.st-sd__mcard-glyph { width: 40px; height: 40px; margin: 16px 0 10px; }
+.st-sd__mcard-glyph * { fill: none; stroke: var(--sd-text); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-sd__mcard.is-empty .st-sd__mcard-glyph * { stroke: var(--sd-text-3); stroke-dasharray: 2 2; }
+.st-sd__mcard-name { font: 400 18px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text) !important; }
+.st-sd__mcard-model {
+    margin-top: 8px;
+    font: 12px var(--sd-mono);
+    letter-spacing: 0.02em;
+    color: var(--sd-text) !important;
+    word-break: break-all;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--sd-border);
+}
+.st-sd__mcard.is-empty .st-sd__mcard-model { color: var(--sd-text-3) !important; }
+.st-sd__mcard-src { margin-top: 8px; font-size: 11px; line-height: 1.6; color: var(--sd-text-3) !important; word-break: break-all; flex: 1 1 auto; }
+.st-sd__mcard-foot { display: flex; gap: 8px; margin-top: 14px; }
+.st-sd__mgo { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; border-color: var(--sd-text) !important; color: var(--sd-text) !important; }
+.st-sd__mgo svg { width: 16px; height: 8px; transition: transform 0.3s; }
+.st-sd__mgo svg * { fill: none; stroke: currentColor; stroke-width: 1; }
+.st-sd__mgo:hover { background: var(--sd-text) !important; color: var(--sd-bg) !important; }
+.st-sd__mgo:hover svg { transform: translateX(3px); }
+
+/* 列表行：发丝分隔（提供方 / 日志 / 任务当前值） */
+.st-sd__mrows { display: flex; flex-direction: column; margin-bottom: 8px; border-top: 1px solid var(--sd-border); }
 .st-sd__mrow {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--sd-border);
-    border-radius: var(--sd-r);
-    background: var(--sd-surface);
+    padding: 12px 2px;
+    border: none;
+    border-bottom: 1px solid var(--sd-border);
+    border-radius: 0;
+    background: transparent;
 }
-.st-sd__mrow-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.st-sd__mrow-name { font-size: 12.5px; font-weight: 600; color: var(--sd-text) !important; }
-.st-sd__mrow-model { font-size: 12px; color: var(--sd-text) !important; word-break: break-all; }
-.st-sd__mrow-src { font-size: 11px; color: var(--sd-text-3) !important; word-break: break-all; }
-.st-sd__mrow-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.st-sd__mrow--log .st-sd__mrow-name { font-weight: 500; color: var(--sd-text-2) !important; }
+.st-sd__mview > .st-sd__mrow { border-top: 1px solid var(--sd-border); margin-bottom: 14px; }
+.st-sd__mrow-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.st-sd__mrow-name { font: 400 14px var(--sd-serif); letter-spacing: 0.04em; color: var(--sd-text) !important; }
+.st-sd__mrow-model { font: 12px var(--sd-mono); color: var(--sd-text) !important; word-break: break-all; }
+.st-sd__mrow-src { font-size: 11px; line-height: 1.6; color: var(--sd-text-3) !important; word-break: break-all; }
+.st-sd__mrow-actions { display: flex; gap: 8px; flex-shrink: 0; }
+/* 日志行：左侧状态签（实墨=已提交 / 红=失败 / 虚线=作废 / 点线=进行中） */
+.st-sd__mrow--log { justify-content: flex-start; padding-left: 20px; position: relative; }
+.st-sd__mrow--log::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 17px;
+    width: 8px;
+    height: 8px;
+    border: 1px solid var(--sd-text);
+    transform: rotate(45deg);
+}
+.st-sd__mrow--log.is-failed::before { border-color: var(--sd-danger); background: var(--sd-danger); }
+.st-sd__mrow--log.is-void::before { border-style: dashed; border-color: var(--sd-text-3); }
+.st-sd__mrow--log.is-pending::before { border-style: dotted; border-color: var(--sd-warn); }
+.st-sd__mrow--log .st-sd__mrow-name { font: 11px var(--sd-mono); letter-spacing: 0.06em; color: var(--sd-text-2) !important; }
+.st-sd__mrow--log.is-failed .st-sd__mrow-src { color: var(--sd-danger) !important; }
+
+/* 小按钮（模型页内） */
 .st-sd__mbtn {
+    display: inline-flex;
+    align-items: center;
     border: 1px solid var(--sd-border-2);
     background: transparent;
     color: var(--sd-text-2) !important;
-    border-radius: var(--sd-r-sm);
+    border-radius: 0;
     height: 30px;
     padding: 0 12px;
     font-size: 12px;
+    letter-spacing: 0.1em;
     cursor: pointer;
     box-sizing: border-box;
     white-space: nowrap;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
-.st-sd__mbtn:hover { background: var(--sd-surface-2); border-color: var(--sd-border-2); color: var(--sd-text) !important; }
-.st-sd__mbtn:disabled { opacity: 0.45; cursor: default; }
-.st-sd__mbind { background: var(--sd-primary); border-color: var(--sd-primary); color: var(--sd-on-primary) !important; }
-.st-sd__mbind:hover { background: var(--sd-primary-hover); border-color: var(--sd-primary-hover); color: var(--sd-on-primary) !important; }
-.st-sd__mform { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 8px; }
-.st-sd__mform-row { display: flex; align-items: center; gap: 10px; margin: 0; }
-.st-sd__mform-name { width: 88px; flex-shrink: 0; font-size: 12px; color: var(--sd-text-2) !important; font-weight: 500; }
-.st-sd__mform-row input, .st-sd__mform-row select { flex: 1; min-width: 0; }
-.st-sd__mform-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.st-sd__mbtn:hover { border-color: var(--sd-text); color: var(--sd-text) !important; background: transparent; }
+.st-sd__mbtn:disabled { opacity: 0.4; cursor: default; }
+.st-sd__mbtn:disabled:hover { border-color: var(--sd-border-2); color: var(--sd-text-2) !important; }
+.st-sd__mbind, .st-sd__mprov-add { border-color: var(--sd-text); color: var(--sd-text) !important; }
+.st-sd__mbind:hover, .st-sd__mprov-add:hover { background: var(--sd-text); color: var(--sd-bg) !important; }
+.st-sd__mprov-del:hover, .st-sd__mclear:hover:not(:disabled) { border-color: var(--sd-danger); color: var(--sd-danger) !important; }
+
+/* 表单：左列等宽小字标签 + 直角输入 */
+.st-sd__mform { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 8px; }
+.st-sd__mform-row { display: flex; align-items: center; gap: 14px; margin: 0; }
+.st-sd__mform-name {
+    width: 96px;
+    flex-shrink: 0;
+    font: 10.5px var(--sd-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sd-text-2) !important;
+}
+.st-sd__mform-row input, .st-sd__mform-row select, .st-sd__mbudget {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--sd-border-2);
+    border-radius: 0;
+    background: var(--sd-surface);
+    font-size: 12.5px;
+    color: var(--sd-text) !important;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.2s;
+}
+.st-sd__mform-row input:focus, .st-sd__mform-row select:focus, .st-sd__mbudget:focus { border-color: var(--sd-text); }
+.st-sd__mmodel, .st-sd__mprov-url { font-family: var(--sd-mono) !important; }
+.st-sd__mform-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.st-sd__mform-row.st-sd__mform-btns { padding-left: 110px; }
 
 /* ==========================================================================
    Phase 8 UI 隔离补强：光标 / 选区 / 占位符 / 排版基础锁死
@@ -2307,3 +2416,11 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 .st-sd__pane[data-pane="memory"] .st-sd__toolbar .st-sd__export { margin-left: auto; }
 .st-sd__pane[data-pane="memory"] .st-sd__world-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .st-sd__pane[data-pane="memory"] .st-sd__world-row .st-sd__world-search { margin-bottom: 0; }
+
+@media screen and (max-width: 1000px) {
+    .st-sd__mform-row { flex-direction: column; align-items: stretch; gap: 6px; }
+    .st-sd__mform-name { width: auto; }
+    .st-sd__mform-row.st-sd__mform-btns { padding-left: 0; flex-direction: row; }
+    .st-sd__mrow { flex-wrap: wrap; }
+    .st-sd__subtab { padding: 6px 10px 11px; }
+}

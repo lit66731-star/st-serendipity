@@ -26,7 +26,7 @@ import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fade
 import { mountInkFx } from './src/ink-fx.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.3'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.7.4'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1291,23 +1291,38 @@ function modelEffectiveCfg(taskId) {
     const c = getTaskCfg(taskId);
     return { via: 'legacy', provider: null, model: c.model || '', mode: 'legacy', binding: null };
 }
+// 三个任务的线稿小图：记忆总结=摊开的书 / 向量=节点图 / 摘要=叠起的纸
+const TASK_GLYPHS = {
+    memory_summary: '<path d="M4 9c5-2 10-2 15 1v22c-5-3-10-3-15-1zM36 9c-5-2-10-2-15 1v22c5-3 10-3 15-1z"/><path d="M8 15h7M8 19h7M8 23h5M25 15h7M25 19h7"/>',
+    embedding: '<circle cx="9" cy="11" r="3"/><circle cx="30" cy="8" r="3"/><circle cx="20" cy="22" r="4"/><circle cx="8" cy="32" r="3"/><circle cx="33" cy="30" r="3"/><path d="M11.5 12.8l5.5 6.4M27.6 9.8l-5.2 9M10.3 29.8l6.6-5.2M23.6 24.4l7 4.4"/>',
+    incremental_digest: '<path d="M6 12l14-6 14 6-14 6z"/><path d="M6 19l14 6 14-6M6 26l14 6 14-6"/>',
+};
+const TASK_CODES = { memory_summary: 'MEMORY', embedding: 'VECTOR', incremental_digest: 'DIGEST' };
+
 function renderModelOverview() {
     const el = $('#st-serendipity .st-sd__mview[data-mview-pane="overview"]');
     if (!el.length) return;
-    const rows = TASK_IDS.map(taskId => {
+    const cards = TASK_IDS.map((taskId, n) => {
         const eff = modelEffectiveCfg(taskId);
+        const state = eff.via === 'binding' ? 'bound' : (eff.model ? 'legacy' : 'empty');
+        const stateLabel = { bound: '已绑定', legacy: '回退旧配置', empty: '未配置' }[state];
         const src = eff.via === 'binding'
-            ? '提供方「' + escapeHtml(eff.provider.name || eff.provider.id) + '」' + (eff.mode === 'auto' ? '（自动）' : '')
-            : '回退旧配置（' + (taskId === 'embedding' ? 'embeddings API / 插件 API' : '插件 API') + '）';
-        return '<div class="st-sd__mrow">'
-            + '<div class="st-sd__mrow-main"><span class="st-sd__mrow-name">' + TASK_LABELS[taskId] + '</span>'
-            + '<span class="st-sd__mrow-model">' + (eff.model ? escapeHtml(eff.model) : '（未配置）') + '</span>'
-            + '<span class="st-sd__mrow-src">' + src + '</span></div>'
-            + '<button type="button" class="st-sd__mbtn st-sd__mauto" data-task="' + taskId + '">自动选择</button></div>';
+            ? '提供方「' + escapeHtml(eff.provider.name || eff.provider.id) + '」' + (eff.mode === 'auto' ? ' · 自动选择' : ' · 手动绑定')
+            : '旧配置（' + (taskId === 'embedding' ? 'embeddings API / 插件 API' : '插件 API') + '）';
+        return '<div class="st-sd__mcard is-' + state + '">'
+            + '<div class="st-sd__mcard-k"><span>' + String(n + 1).padStart(2, '0') + ' · ' + TASK_CODES[taskId] + '</span><span class="st-sd__mcard-state">' + stateLabel + '</span></div>'
+            + '<svg class="st-sd__mcard-glyph" viewBox="0 0 40 40" aria-hidden="true">' + TASK_GLYPHS[taskId] + '</svg>'
+            + '<div class="st-sd__mcard-name">' + TASK_LABELS[taskId] + '</div>'
+            + '<div class="st-sd__mcard-model">' + (eff.model ? escapeHtml(eff.model) : '— 未配置 —') + '</div>'
+            + '<div class="st-sd__mcard-src">' + src + '</div>'
+            + '<div class="st-sd__mcard-foot">'
+            + '<button type="button" class="st-sd__mbtn st-sd__mauto" data-task="' + taskId + '">自动选择</button>'
+            + '<button type="button" class="st-sd__mbtn st-sd__mgo" data-mview="' + taskId + '">设置<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>'
+            + '</div></div>';
     }).join('');
-    el.html('<div class="st-sd__section-title">三个任务当前各自用哪个模型</div>'
-        + '<div class="st-sd__mrows">' + rows + '</div>'
-        + '<div class="st-sd__hint">「记忆总结」跑自动记忆、「向量」跑语义召回、「摘要」跑聊天历史压缩，三者地址/Key/模型互相独立。没单独绑定就回退旧配置。自动选择只按「能力」筛选：向量任务要 embedding 模型，对话任务排除 embedding 模型；模型列表里没有能力信息时不会臆测，只按列表顺序取首选。</div>');
+    el.html(sdSec('01', '任务与模型', TASK_IDS.length + ' 个任务')
+        + '<div class="st-sd__mcards">' + cards + '</div>'
+        + '<div class="st-sd__hint">「记忆总结」跑自动记忆、「向量」跑语义召回、「摘要」跑区间摘要与日记，三者地址/Key/模型互相独立。没单独绑定就回退旧配置。自动选择只按「能力」筛选：向量任务要 embedding 模型，对话任务排除 embedding 模型；模型列表里没有能力信息时不会臆测，只按列表顺序取首选。</div>');
 }
 function renderTaskEditor(taskId) {
     const el = $('#st-serendipity .st-sd__mview[data-mview-pane="' + taskId + '"]');
@@ -1320,7 +1335,7 @@ function renderTaskEditor(taskId) {
     const curProvider = b && findProvider(b.providerId) ? b.providerId : (providers[0] ? providers[0].id : '');
     const cached = (curProvider && r.modelCache && r.modelCache[curProvider] && Array.isArray(r.modelCache[curProvider].list)) ? r.modelCache[curProvider].list : [];
     const dlOpts = cached.map(m => '<option value="' + escapeHtml(m.id) + '"></option>').join('');
-    el.html('<div class="st-sd__section-title">' + TASK_LABELS[taskId] + '任务</div>'
+    el.html(sdSec(String(TASK_IDS.indexOf(taskId) + 1).padStart(2, '0'), TASK_LABELS[taskId] + '任务', TASK_CODES[taskId])
         + '<div class="st-sd__mrow"><div class="st-sd__mrow-main">'
         + '<span class="st-sd__mrow-model">当前：' + (eff.model ? escapeHtml(eff.model) : '（未配置）') + '</span>'
         + '<span class="st-sd__mrow-src">' + (eff.via === 'binding' ? '已绑定提供方' : '回退旧配置') + '</span></div></div>'
@@ -1347,9 +1362,9 @@ function renderModelProviders() {
             + '<div class="st-sd__mrow-actions"><button type="button" class="st-sd__mbtn st-sd__mprov-fetch" data-provider="' + escapeHtml(p.id) + '">拉取模型</button>'
             + '<button type="button" class="st-sd__mbtn st-sd__mprov-del" data-provider="' + escapeHtml(p.id) + '">删除</button></div></div>';
     }).join('');
-    el.html('<div class="st-sd__section-title">API 提供方</div>'
+    el.html(sdSec('01', 'API 提供方', providers.length + ' 个')
         + '<div class="st-sd__mrows">' + (rows || '<div class="st-sd__hint">还没有提供方。</div>') + '</div>'
-        + '<div class="st-sd__section-title">添加提供方</div>'
+        + sdSec('02', '添加提供方')
         + '<div class="st-sd__mform">'
         + '<label class="st-sd__mform-row"><span class="st-sd__mform-name">名称</span><input type="text" class="st-sd__mprov-name" placeholder="如 中转站 / 硅基"></label>'
         + '<label class="st-sd__mform-row"><span class="st-sd__mform-name">Base URL</span><input type="text" class="st-sd__mprov-url" placeholder="https://api.example.com/v1（OpenAI 兼容，地址到 /v1）" autocomplete="off"></label>'
@@ -1424,7 +1439,7 @@ function renderModelBudget() {
     const f = (k, def) => (b[k] != null && b[k] !== '' ? b[k] : def);
     const cell = (name, k, def, sub, step, min, max) => '<label class="st-sd__tune-cell"><span class="st-sd__tune-name">' + name + '</span>'
         + '<input type="number" class="st-sd__mbudget" data-k="' + k + '" min="' + min + '"' + (max ? ' max="' + max + '"' : '') + ' step="' + step + '" value="' + f(k, def) + '"><span class="st-sd__tune-sub">' + sub + '</span></label>';
-    el.html('<div class="st-sd__section-title">Token 预算（0 = 自动，按任务模型上下文估算）</div>'
+    el.html(sdSec('01', 'Token 预算', '0 = 自动')
         + '<div class="st-sd__tune">'
         + cell('输入预算', 'inputTokenBudget', 0, '发给模型的上限', '1000', '0')
         + cell('输出预算', 'outputTokenBudget', 0, '留给模型输出的', '1000', '0')
@@ -1442,18 +1457,20 @@ function renderModelLogs() {
     const row = (tx) => {
         if (!tx) return '';
         const err = tx.error ? ' · ' + escapeHtml(tx.error) : '';
-        return '<div class="st-sd__mrow st-sd__mrow--log"><div class="st-sd__mrow-main">'
+        const st = String(tx.status || '');
+        const cls = st === 'committed' ? 'ok' : st === 'failed_retryable' ? 'failed' : st === 'invalidated' ? 'void' : 'pending';
+        return '<div class="st-sd__mrow st-sd__mrow--log is-' + cls + '"><div class="st-sd__mrow-main">'
             + '<span class="st-sd__mrow-name">' + escapeHtml(tx.batchId || '') + '</span>'
             + '<span class="st-sd__mrow-src">' + escapeHtml(tx.status || '') + ' · ' + escapeHtml(fmtTime(tx.at || Date.now())) + (tx.count != null ? ' · ' + tx.count + ' 条' : '') + err + '</span></div></div>';
     };
     const sTxs = (Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions.slice(-20).reverse() : []).map(row).join('');
     const cTxs = (Array.isArray(settings.compressionTransactions) ? settings.compressionTransactions.slice(-20).reverse() : []).map(row).join('');
-    el.html('<div class="st-sd__section-title">连接测试</div>'
+    el.html(sdSec('01', '连接测试')
         + '<div class="st-sd__mform-btns">' + TASK_IDS.map(t => '<button type="button" class="st-sd__mbtn st-sd__mtest" data-task="' + t + '">测试' + TASK_LABELS[t] + '</button>').join('') + '</div>'
         + '<div class="st-sd__hint">点「测试」会用该任务当前生效的模型发一句「请回复 OK」验证连通性（向量任务走 /embeddings）。</div>'
-        + '<div class="st-sd__section-title">总结事务日志（最近 20 条）</div>'
+        + sdSec('02', '总结事务日志', '最近 20 条')
         + '<div class="st-sd__mrows">' + (sTxs || '<div class="st-sd__hint">暂无总结事务。</div>') + '</div>'
-        + '<div class="st-sd__section-title">压缩事务日志（最近 20 条）</div>'
+        + sdSec('03', '压缩事务日志', '最近 20 条')
         + '<div class="st-sd__mrows">' + (cTxs || '<div class="st-sd__hint">暂无压缩事务。</div>') + '</div>');
 }
 
@@ -5895,10 +5912,8 @@ function cycleStorylineStatus(sl) {
     sl.status = STORYLINE_STATUS[(i + 1) % STORYLINE_STATUS.length];
 }
 
-// 页签下的手绘墨线：对齐选中页签的文字宽度；draw=true 时重画一遍
-function moveTabInk(draw) {
-    const ink = document.querySelector('#st-serendipity .st-sd__tab-ink');
-    const tab = document.querySelector('#st-serendipity .st-sd__tab.is-active');
+// 手绘墨线指示：对齐选中项的文字宽度（扣掉左右内边距）；draw=true 时重画一遍
+function placeInk(ink, tab, draw) {
     if (!ink || !tab || !tab.offsetWidth) return;
     const cs = getComputedStyle(tab);
     const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
@@ -5909,6 +5924,14 @@ function moveTabInk(draw) {
         void ink.getBoundingClientRect();
         ink.classList.add('is-draw');
     }
+}
+// 主页签
+function moveTabInk(draw) {
+    placeInk(document.querySelector('#st-serendipity .st-sd__tab-ink'), document.querySelector('#st-serendipity .st-sd__tab.is-active'), draw);
+}
+// 模型页子页签
+function moveSubInk(draw) {
+    placeInk(document.querySelector('#st-serendipity .st-sd__subnav-ink'), document.querySelector('#st-serendipity .st-sd__subtab.is-active'), draw);
 }
 
 function renderCharBinding() {
@@ -6231,6 +6254,7 @@ function buildPanel() {
           <button type="button" class="st-sd__subtab" data-mview="providers">API 提供方</button>
           <button type="button" class="st-sd__subtab" data-mview="budget">Token 预算</button>
           <button type="button" class="st-sd__subtab" data-mview="logs">测试与日志</button>
+          <svg class="st-sd__tab-ink st-sd__subnav-ink" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 6.5 Q 25 4.6 50 6.5 T 100 6.5"/></svg>
         </div>
         <div class="st-sd__mview" data-mview-pane="overview"></div>
         <div class="st-sd__mview" data-mview-pane="memory_summary" style="display:none"></div>
@@ -6273,8 +6297,8 @@ function buildPanel() {
     bindPanelEvents();
     mountInkFx(document.getElementById('st-serendipity'), { version: VERSION }); // 墨线外壳：粒子场 + 线框角标（唯一主题）
     if (window.ResizeObserver) {
-        const ro = new ResizeObserver(() => moveTabInk(false));
-        document.querySelectorAll('#st-serendipity .st-sd__tab').forEach(t => ro.observe(t));
+        const ro = new ResizeObserver(() => { moveTabInk(false); moveSubInk(false); });
+        document.querySelectorAll('#st-serendipity .st-sd__tab, #st-serendipity .st-sd__subtab').forEach(t => ro.observe(t));
     }
     renderModelOverview(); // 模型页现在是默认首页：进来先看到三个任务各自用哪个模型，未配置就引导去接 API
 }
@@ -6309,8 +6333,10 @@ function bindPanelEvents() {
         else if (name === 'budget') renderModelBudget();
         else if (name === 'logs') renderModelLogs();
         else renderTaskEditor(name);
+        moveSubInk(true);
     };
     panel.find('.st-sd__subtab').on('click', function () { showModelView($(this).data('mview')); });
+    panel.on('click', '.st-sd__mgo', function () { showModelView(String($(this).data('mview'))); });
 
     // tab 切换
     panel.find('.st-sd__tab').on('click', function () {
@@ -7207,7 +7233,7 @@ function togglePanel(force) {
         renderChecks();
         renderCharBinding();
         renderRecall();
-        requestAnimationFrame(() => moveTabInk(true)); // 面板刚显示时页签才有宽度，下一帧对齐墨线
+        requestAnimationFrame(() => { moveTabInk(true); moveSubInk(false); }); // 面板刚显示时页签才有宽度，下一帧对齐墨线
     } else {
         panel.hide();
     }
