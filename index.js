@@ -26,7 +26,7 @@ import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fade
 import { mountInkFx } from './src/ink-fx.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.7.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3762,33 +3762,56 @@ function summaryFloors() {
     return out;
 }
 
+// 墨线风区块标题：「01 — 标题 ——— 右侧计数」
+function sdSec(no, title, aside) {
+    return '<div class="st-sd__sec"><b>' + escapeHtml(String(no)) + '</b><h3>' + escapeHtml(title) + '</h3><i></i>' +
+        (aside != null && aside !== '' ? '<span>' + escapeHtml(String(aside)) + '</span>' : '') + '</div>';
+}
+
+// 剧情历史卡片：楼层范围 + 剧情天 + 摘要节选，点开看全文
+function charHistoryCardHtml(b) {
+    const manual = b.from == null && b.to == null;
+    const range = manual ? '手动补记' : (b.from === b.to ? ('第 ' + b.from + ' 楼') : ('第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼'));
+    const day = b.day != null ? ('DAY ' + String(b.day).padStart(3, '0')) : '';
+    const text = String(b.text || '');
+    const excerpt = text.length > 90 ? text.slice(0, 90) + '……' : text;
+    return '<button type="button" class="st-sd__hist-card" data-block="' + escapeHtml(String(b.id)) + '">' +
+        '<span class="st-sd__hist-k"><span>' + escapeHtml(range) + '</span><span>' + escapeHtml(day) + '</span></span>' +
+        '<span class="st-sd__hist-body">' + escapeHtml(excerpt) + '</span></button>';
+}
+
+let summaryHistoryExpanded = false;
+const SUMMARY_HISTORY_PREVIEW = 6;
+
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
     const floors = summaryFloors();
-    const blocks = charHistoryBlocks();
-    const ranges = blocks.filter(b => b.from != null || b.to != null);
-    const notes = blocks.filter(b => b.from == null && b.to == null);
+    const blocks = charHistoryBlocks(); // 新→旧
     const doneCount = floors.filter(f => f.status === 'done').length;
     const pendingCount = floors.length - doneCount;
-    const legend = (key, label, n) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + ' ' + n + '</span>';
+    const legend = (key, label, n) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + '<em>' + n + '</em></span>';
     const floorPill = (f) => {
         const tag = '#' + String(f.index).padStart(3, '0');
         return '<button type="button" class="st-sd__floor-pill is-' + f.status + '" data-floor="' + f.index + '" title="' + tag + ' · ' + (f.status === 'done' ? '已摘要' : '未摘要') + '（点击查看）">' + tag + '</button>';
     };
-    let html = '<div class="st-sd__section-title">摘要状态（按楼层）</div>';
+    let html = sdSec('01', '摘要状态', doneCount + ' / ' + floors.length);
     html += '<div class="st-sd__legend-row">' + legend('done', '已摘要', doneCount) + legend('pending', '未摘要', pendingCount) + '</div>';
-    html += '<div class="st-sd__floor-grid">' + floors.map(floorPill).join('') + '</div>';
-    html += '<div class="st-sd__hint">一层楼 = 用户+角色一轮（开场白并进第一轮）。每满 100 层自动做一次区间摘要；点 #NNN 查看该层所落的区间摘要，未摘要＝还没到 100 层或尚未总结。</div>';
-    if (ranges.length) {
-        html += '<div class="st-sd__section-title">区间摘要（' + ranges.length + '）</div>';
-        html += '<div class="st-sd__floor-grid">' + ranges.map(b => '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼（点击查看）">第' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + '楼</button>').join('') + '</div>';
-    }
-    if (notes.length) {
-        html += '<div class="st-sd__section-title">手动补记（' + notes.length + '）</div>';
-        html += '<div class="st-sd__floor-grid">' + notes.map(b => '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="手动补记（点击查看）">补记</button>').join('') + '</div>';
-    }
+    html += floors.length
+        ? '<div class="st-sd__floor-grid">' + floors.map(floorPill).join('') + '</div>'
+        : '<div class="st-sd__floor-empty">当前聊天还没有楼层。</div>';
     el.html(html);
+
+    const hist = $('#st-serendipity .st-sd__summary-history');
+    if (!hist.length) return;
+    if (!blocks.length) { hist.html(''); return; }
+    const shown = summaryHistoryExpanded ? blocks : blocks.slice(0, SUMMARY_HISTORY_PREVIEW);
+    let h = sdSec('02', '剧情历史', blocks.length + ' 段');
+    h += '<div class="st-sd__hist-list">' + shown.map(charHistoryCardHtml).join('') + '</div>';
+    if (blocks.length > SUMMARY_HISTORY_PREVIEW) {
+        h += '<button type="button" class="st-sd__hist-more">' + (summaryHistoryExpanded ? '收起' : ('展开全部 ' + blocks.length + ' 段')) + '</button>';
+    }
+    hist.html(h);
 }
 
 // 点击楼层胶囊：弹小窗显示该层所落的区间摘要（未摘要则提示）
@@ -5992,11 +6015,12 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="summary" style="display:none">
         <div class="st-sd__summary-status"></div>
-        <div class="st-sd__toolbar">
+        <div class="st-sd__toolbar st-sd__summary-bar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
-          <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记</button>
+          <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>
         </div>
-        <div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动追加进 char history（模型每轮当历史读）；正文不隐藏、不删除。点「读取」重新分楼层。</div>
+        <div class="st-sd__hint">一层楼 = 用户 + 角色一轮，开场白并进第一轮。每满 100 层自动做一次详细区间摘要，写进 char history（模型每轮当历史读）；正文不隐藏、不删除。点 #NNN 看该层摘要，点「读取」重新分楼层。</div>
+        <div class="st-sd__summary-history"></div>
       </div>
 
       <div class="st-sd__pane" data-pane="diary" style="display:none">
@@ -6309,6 +6333,9 @@ function bindPanelEvents() {
         if ($t.data('block')) openBlockModal(String($t.data('block')));
         else openFloorModal(parseInt($t.data('floor'), 10));
     });
+    // 剧情历史卡片：点开看全文；展开/收起全部
+    panel.on('click', '.st-sd__hist-card', function () { openBlockModal(String($(this).data('block'))); });
+    panel.on('click', '.st-sd__hist-more', () => { summaryHistoryExpanded = !summaryHistoryExpanded; renderSummaryStatus(); });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
     // 日记：点书架上的书打开弹窗；弹窗关闭
