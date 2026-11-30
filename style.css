@@ -55,8 +55,8 @@
     border: none;
     border-radius: 0;
  color: var(--sd-text) !important;
-    font-size: var(--sd-fs, 13px);
-    line-height: var(--sd-lh, 1.65);
+    font-size: var(--sd-fs, 12px);
+    line-height: var(--sd-lh, 1.6);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -2343,8 +2343,8 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 
 /* 排版基础：字号/行高/字体栈在根上锁死，不被酒馆美化改写（不全局 * 覆盖，保留标题的衬线字） */
 #st-serendipity {
-    font-size: var(--sd-fs, 13px) !important;
-    line-height: var(--sd-lh, 1.65) !important;
+    font-size: var(--sd-fs, 12px) !important;
+    line-height: var(--sd-lh, 1.6) !important;
     font-family: var(--sd-sans) !important;
 }
 /* 文字兜底：面板内所有文本默认继承根文字色（深灰），抵御酒馆全局 `body * {color:#fff}` 一类美化把
@@ -2410,3 +2410,287 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 
 /* 内容区整页滚动：直接子元素一律不被压缩（否则内容一长，输入框、页签栏会被压扁成一条线） */
 .st-sd__pane > * { flex-shrink: 0; }
+
+/* ==========================================================================
+   精致小巧：统一收一档字号与尺寸（正文 12px 基准），细节靠小号等宽字和发丝线撑起来。
+   放在最后、用 #st-serendipity 前缀，覆盖前面各页的大字号；手机端再收一点。
+   ========================================================================== */
+/* 头部 */
+#st-serendipity .st-sd__head { padding: 22px 36px 12px; }
+#st-serendipity .st-sd__eyebrow, #st-serendipity .st-sd__version { font-size: 9px; }
+#st-serendipity .st-sd__chk-update { font-size: 9px; }
+#st-serendipity .st-sd__brand { margin-top: 10px; gap: 4px 14px; }
+#st-serendipity .st-sd__title { font-size: 24px; }
+#st-serendipity .st-sd__subtitle { font-size: 10px; letter-spacing: 0.3em; }
+#st-serendipity .st-sd__rule { margin: 12px 0 9px; }
+#st-serendipity .st-sd__rule svg { width: 28px; flex-basis: 28px; height: 8px; }
+#st-serendipity .st-sd__avatar { width: 18px; height: 18px; flex-basis: 18px; }
+#st-serendipity .st-sd__char { font-size: 11.5px; }
+#st-serendipity .st-sd__bind-tag { font-size: 8.5px; }
+#st-serendipity .st-sd__close { width: 26px; height: 26px; }
+#st-serendipity .st-sd__close svg { width: 12px; height: 12px; }
+/* 页签 */
+#st-serendipity .st-sd__tabs { padding: 0 24px; }
+#st-serendipity .st-sd__tab { font-size: 11.5px; padding: 9px 11px 10px; letter-spacing: 0.1em; }
+#st-serendipity .st-sd__tab-badge { font-size: 7.5px; }
+#st-serendipity .st-sd__tab-ink { height: 6px; }
+#st-serendipity .st-sd__subtab { font-size: 10.5px; padding: 4px 10px 9px; }
+#st-serendipity .st-sd__subtab:first-child { padding-left: 0; }
+#st-serendipity .st-sd__subnav { margin-bottom: 18px; }
+/* 内容区 / 区块标题 / 说明 */
+#st-serendipity .st-sd__pane { padding: 22px 36px 32px; }
+#st-serendipity .st-sd__sec { margin: 22px 0 10px; gap: 8px; }
+#st-serendipity .st-sd__sec:first-child { margin-top: 0; }
+#st-serendipity .st-sd__sec b { font-size: 8.5px; }
+#st-serendipity .st-sd__sec h3 { font-size: 13.5px; letter-spacing: 0.08em; }
+#st-serendipity .st-sd__sec span { font-size: 9px; }
+#st-serendipity .st-sd__section-title { font-size: 12.5px; margin: 20px 0 10px; }
+#st-serendipity .st-sd__hint { font-size: 10.5px; line-height: 1.75; margin-top: 10px; }
+#st-serendipity .st-sd__label { font-size: 11px; }
+#st-serendipity .st-sd__floor-empty { font-size: 11px; padding: 11px 13px; }
+#st-serendipity .st-sd__toolbar { gap: 8px; margin-bottom: 12px; }
+#st-serendipity .st-sd__add-row { gap: 6px; margin-bottom: 12px; }
+#st-serendipity .st-sd__note, #st-serendipity .st-sd__fold { font-size: 10.5px; margin: 10px 0 4px; }
+#st-serendipity .st-sd__note > summary, #st-serendipity .st-sd__fold > summary { font-size: 10.5px; gap: 6px; }
+#st-serendipity .st-sd__note > summary::before, #st-serendipity .st-sd__fold > summary::before { width: 7px; height: 7px; background-size: 7px 1px, 1px 7px; }
+#st-serendipity .st-sd__compress-review { font-size: 9px; }
+/* 按钮 */
+#st-serendipity .st-sd__summarize, #st-serendipity .st-sd__inject-world, #st-serendipity .st-sd__check-run, #st-serendipity .st-sd__check-fix,
+#st-serendipity .st-sd__add-note, #st-serendipity .st-sd__add-word, #st-serendipity .st-sd__add-instr, #st-serendipity .st-sd__api-save, #st-serendipity .st-sd__embed-api-save,
+#st-serendipity .st-sd__world-add, #st-serendipity .st-sd__fore-add, #st-serendipity .st-sd__axis-save, #st-serendipity .st-sd__recall-run, #st-serendipity .st-sd__npc-add, #st-serendipity .st-sd__sl-add,
+#st-serendipity .st-sd__export, #st-serendipity .st-sd__read-chat, #st-serendipity .st-sd__single-summary, #st-serendipity .st-sd__check-clear, #st-serendipity .st-sd__hist-more, #st-serendipity .st-sd__recall-rebuild,
+#st-serendipity .st-sd__rel-add {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    gap: 7px;
+}
+#st-serendipity .st-sd__single-summary svg, #st-serendipity .st-sd__mgo svg { width: 14px; height: 6px; }
+#st-serendipity .st-sd__mbtn { height: 24px; padding: 0 9px; font-size: 10.5px; }
+#st-serendipity .st-sd__modal-cancel { height: 26px; padding: 0 14px; font-size: 11px; }
+#st-serendipity .st-sd__story-save, #st-serendipity .st-sd__memory-save, #st-serendipity .st-sd__tl-save, #st-serendipity .st-sd__world-save,
+#st-serendipity .st-sd__fore-save, #st-serendipity .st-sd__sl-save, #st-serendipity .st-sd__npc-save { height: 26px; padding: 0 12px; font-size: 11px; }
+#st-serendipity .st-sd__story-cancel, #st-serendipity .st-sd__memory-cancel, #st-serendipity .st-sd__tl-cancel, #st-serendipity .st-sd__world-cancel,
+#st-serendipity .st-sd__fore-cancel, #st-serendipity .st-sd__sl-cancel, #st-serendipity .st-sd__npc-cancel { font-size: 11px; }
+#st-serendipity .st-sd__memory-edit, #st-serendipity .st-sd__tl-edit, #st-serendipity .st-sd__world-edit, #st-serendipity .st-sd__fore-edit, #st-serendipity .st-sd__sl-edit, #st-serendipity .st-sd__npc-edit,
+#st-serendipity .st-sd__memory-del, #st-serendipity .st-sd__tl-del, #st-serendipity .st-sd__world-del, #st-serendipity .st-sd__fore-del, #st-serendipity .st-sd__sl-del, #st-serendipity .st-sd__npc-del,
+#st-serendipity .st-sd__rel-del, #st-serendipity .st-sd__rel-row-del, #st-serendipity .st-sd__recall-copy { font-size: 9.5px; }
+#st-serendipity .st-sd__reset, #st-serendipity .st-sd__backup-export, #st-serendipity .st-sd__backup-import { font-size: 11px; }
+#st-serendipity .st-sd__jump-btns button, #st-serendipity .st-sd__pend-actions button { height: 24px; padding: 0 10px; font-size: 10.5px; }
+/* 输入框 / 开关 */
+#st-serendipity .st-sd__every-input, #st-serendipity .st-sd__summary-max-input, #st-serendipity .st-sd__word-input, #st-serendipity .st-sd__note-input, #st-serendipity .st-sd__instr-input, #st-serendipity .st-sd__api-input,
+#st-serendipity .st-sd__axis-day, #st-serendipity .st-sd__axis-time, #st-serendipity .st-sd__axis-loc,
+#st-serendipity .st-sd__world-input, #st-serendipity .st-sd__world-edit-text,
+#st-serendipity .st-sd__fore-input, #st-serendipity .st-sd__fore-e-title, #st-serendipity .st-sd__fore-e-note,
+#st-serendipity .st-sd__tl-e-day, #st-serendipity .st-sd__tl-e-time, #st-serendipity .st-sd__tl-e-loc, #st-serendipity .st-sd__tl-e-event,
+#st-serendipity .st-sd__world-select, #st-serendipity .st-sd__world-cat, #st-serendipity .st-sd__world-search,
+#st-serendipity .st-sd__npc-name, #st-serendipity .st-sd__npc-age, #st-serendipity .st-sd__npc-note,
+#st-serendipity .st-sd__npc-world, #st-serendipity .st-sd__npc-timeline, #st-serendipity .st-sd__npc-identity,
+#st-serendipity .st-sd__npc-e-name, #st-serendipity .st-sd__npc-e-age, #st-serendipity .st-sd__npc-e-note, #st-serendipity .st-sd__npc-e-world, #st-serendipity .st-sd__npc-e-timeline,
+#st-serendipity .st-sd__npc-e-identity, #st-serendipity .st-sd__npc-e-body, #st-serendipity .st-sd__npc-e-mind, #st-serendipity .st-sd__npc-e-goal, #st-serendipity .st-sd__npc-e-secret, #st-serendipity .st-sd__npc-e-promise,
+#st-serendipity .st-sd__recall-input, #st-serendipity .st-sd__recall-world,
+#st-serendipity .st-sd__recall-threshold, #st-serendipity .st-sd__recall-topk,
+#st-serendipity .st-sd__recall-inject-topk, #st-serendipity .st-sd__recall-inject-threshold, #st-serendipity .st-sd__recall-inject-querytopk,
+#st-serendipity .st-sd__recall-inject-budget, #st-serendipity .st-sd__recall-world-search,
+#st-serendipity .st-sd__sl-title, #st-serendipity .st-sd__sl-kind, #st-serendipity .st-sd__sl-status, #st-serendipity .st-sd__sl-goal,
+#st-serendipity .st-sd__sl-e-title, #st-serendipity .st-sd__sl-e-kind, #st-serendipity .st-sd__sl-e-status, #st-serendipity .st-sd__sl-e-goal,
+#st-serendipity .st-sd__story-e-day, #st-serendipity .st-sd__story-e-time, #st-serendipity .st-sd__story-e-loc, #st-serendipity .st-sd__story-e-period,
+#st-serendipity .st-sd__mform-row input, #st-serendipity .st-sd__mform-row select, #st-serendipity .st-sd__mbudget,
+#st-serendipity .st-sd__rel-a, #st-serendipity .st-sd__rel-b, #st-serendipity .st-sd__rel-relation, #st-serendipity .st-sd__model-search {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11px;
+}
+#st-serendipity .st-sd__rel-hist-input { height: 26px; font-size: 10.5px; }
+#st-serendipity .st-sd__rel-hist-add { height: 26px; padding: 0 10px; font-size: 10.5px; }
+#st-serendipity .st-sd__memory-edit-text, #st-serendipity .st-sd__sl-e-summary { font-size: 11.5px; padding: 7px 9px; }
+#st-serendipity .st-sd__switch { width: 30px; height: 15px; }
+#st-serendipity .st-sd__switch-slider::before { width: 9px; height: 9px; left: 2px; top: 2px; }
+#st-serendipity .st-sd__switch input:checked + .st-sd__switch-slider::before { transform: translateX(15px); background: radial-gradient(circle, var(--sd-text) 0 1.5px, transparent 2px); }
+/* 摘要页 */
+#st-serendipity .st-sd__floor-grid { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+#st-serendipity .st-sd__floor-pill { height: 20px; font-size: 9px; }
+#st-serendipity .st-sd__legend { font-size: 10.5px; gap: 5px; }
+#st-serendipity .st-sd__legend em { font-size: 9px; }
+#st-serendipity .st-sd__legend i { width: 14px; height: 7px; }
+#st-serendipity .st-sd__legend-row { gap: 12px; margin-bottom: 9px; }
+#st-serendipity .st-sd__summary-bar { margin-top: 12px; }
+#st-serendipity .st-sd__hist-list { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+#st-serendipity .st-sd__hist-card { padding: 11px 13px; gap: 6px; }
+#st-serendipity .st-sd__hist-k { font-size: 8.5px; }
+#st-serendipity .st-sd__hist-body { font-size: 11.5px; line-height: 1.75; }
+#st-serendipity .st-sd__summary-history:not(:empty) { margin-top: 22px; }
+/* 记忆页：剧情时间卡 */
+#st-serendipity .st-sd__story-time { padding: 13px 16px 13px; margin-bottom: 20px; }
+#st-serendipity .st-sd__story-eyebrow { font-size: 8.5px; margin-bottom: 8px; }
+#st-serendipity .st-sd__story-edit { font-size: 8.5px; }
+#st-serendipity .st-sd__story-hero { padding-right: 46px; }
+#st-serendipity .st-sd__story-hero strong { font-size: 28px; }
+#st-serendipity .st-sd__story-hero strong.is-text { font-size: 17px; }
+#st-serendipity .st-sd__story-hero.is-empty { font-size: 19px; }
+#st-serendipity .st-sd__story-clock { font-size: 10.5px; margin-top: 7px; }
+#st-serendipity .st-sd__story-meta { font-size: 10.5px; margin-top: 7px; gap: 4px 12px; }
+#st-serendipity .st-sd__story-meta span::before { width: 3px; height: 3px; margin-right: 6px; }
+#st-serendipity .st-sd__story-icon { width: 32px; height: 32px; right: 16px; top: 30px; }
+#st-serendipity .st-sd__story-day-label { font-size: 12px; }
+#st-serendipity .st-sd__jump-text { font-size: 10.5px; }
+#st-serendipity .st-sd__world-alert { font-size: 10.5px; padding: 8px 12px; }
+/* 弹窗 */
+#st-serendipity .st-sd__modal { padding: 18px 18px 14px; max-width: 460px; }
+#st-serendipity .st-sd__modal-title { font-size: 15px; }
+#st-serendipity .st-sd__diary-modal-title { font-size: 17px; }
+#st-serendipity .st-sd__modal-k { font-size: 8.5px; margin-bottom: 8px; }
+#st-serendipity .st-sd__floor-modal-tag { font-size: 10.5px; }
+#st-serendipity .st-sd__floor-modal-status { font-size: 9.5px; padding: 1px 6px; }
+#st-serendipity .st-sd__floor-summary { font-size: 12px; line-height: 1.85; padding-left: 13px; }
+#st-serendipity .st-sd__diary-text { font-size: 12.5px; line-height: 1.95; padding-left: 13px; }
+#st-serendipity .st-sd__place-modal-sub { font-size: 9.5px; }
+#st-serendipity .st-sd__place-when { font-size: 9px; }
+#st-serendipity .st-sd__place-what { font-size: 11.5px; line-height: 1.75; }
+#st-serendipity .st-sd__model-item { font-size: 10.5px; padding: 8px 8px 8px 12px; }
+#st-serendipity .st-sd__model-item-tag { font-size: 9px; }
+/* 模型页 */
+#st-serendipity .st-sd__mcards { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 9px; }
+#st-serendipity .st-sd__mcard { padding: 12px 14px 11px; }
+#st-serendipity .st-sd__mcard-k { font-size: 8.5px; }
+#st-serendipity .st-sd__mcard-state { font-size: 9px; padding: 0 5px; }
+#st-serendipity .st-sd__mcard-glyph { width: 28px; height: 28px; margin: 11px 0 7px; }
+#st-serendipity .st-sd__mcard-name { font-size: 13.5px; }
+#st-serendipity .st-sd__mcard-model { font-size: 10.5px; margin-top: 5px; padding-bottom: 6px; }
+#st-serendipity .st-sd__mcard-src { font-size: 9.5px; margin-top: 6px; }
+#st-serendipity .st-sd__mcard-foot { margin-top: 10px; gap: 6px; }
+#st-serendipity .st-sd__mrow { padding: 9px 2px; }
+#st-serendipity .st-sd__mrow-name { font-size: 12.5px; }
+#st-serendipity .st-sd__mrow-model { font-size: 10.5px; }
+#st-serendipity .st-sd__mrow-src { font-size: 9.5px; }
+#st-serendipity .st-sd__mrow--log .st-sd__mrow-name { font-size: 9.5px; }
+#st-serendipity .st-sd__mrow--log::before { top: 14px; width: 6px; height: 6px; }
+#st-serendipity .st-sd__mform { gap: 7px; }
+#st-serendipity .st-sd__mform-name { font-size: 9px; width: 84px; }
+#st-serendipity .st-sd__mform-row.st-sd__mform-btns { padding-left: 98px; }
+#st-serendipity .st-sd__tune-cell { padding: 9px 11px; gap: 5px; }
+#st-serendipity .st-sd__tune-name { font-size: 11.5px; }
+#st-serendipity .st-sd__tune-sub { font-size: 9px; }
+/* 日记 / 地图 */
+#st-serendipity .st-sd__map-view { width: 22px; height: 22px; }
+#st-serendipity .st-sd__map-view svg { width: 14px; height: 14px; }
+/* 时间轴 */
+#st-serendipity .st-sd__axis-current { gap: 4px 12px; margin-bottom: 12px; }
+#st-serendipity .st-sd__axis-current strong { font-size: 20px; }
+#st-serendipity .st-sd__axis-current strong.is-empty { font-size: 16px; }
+#st-serendipity .st-sd__axis-current em { font-size: 8.5px; }
+#st-serendipity .st-sd__axis-clock { font-size: 10.5px; }
+#st-serendipity .st-sd__axis-place { font-size: 11px; }
+#st-serendipity .st-sd__axis-list { margin-top: 22px; }
+#st-serendipity .st-sd__axis-hint { font-size: 10.5px; padding: 6px 10px; }
+#st-serendipity .st-sd__rail { padding-left: 22px; }
+#st-serendipity .st-sd__rail::before { left: 5px; }
+#st-serendipity .st-sd__rail::after { left: 2px; }
+#st-serendipity .st-sd__rail-group { padding-bottom: 12px; }
+#st-serendipity .st-sd__rail-node { left: -21px; top: 5px; width: 7px; height: 7px; }
+#st-serendipity .st-sd__rail-day { gap: 8px; margin-bottom: 3px; }
+#st-serendipity .st-sd__rail-day strong { font-size: 13px; }
+#st-serendipity .st-sd__rail-day em, #st-serendipity .st-sd__rail-day span { font-size: 8.5px; }
+#st-serendipity .st-sd__tl-item { padding: 6px 0 6px 2px; }
+#st-serendipity .st-sd__tl-item::before { left: -19px; top: 11px; width: 4px; height: 4px; }
+#st-serendipity .st-sd__tl-time { font-size: 9.5px; }
+#st-serendipity .st-sd__tl-loc { font-size: 10.5px; }
+#st-serendipity .st-sd__tl-event { font-size: 12px; line-height: 1.75; margin-top: 2px; }
+/* 剧情线 */
+#st-serendipity .st-sd__sl { padding: 12px 0 11px; }
+#st-serendipity .st-sd__sl-tag { font-size: 8.5px; }
+#st-serendipity .st-sd__sl-name { font-size: 13px; }
+#st-serendipity button.st-sd__sl-status, #st-serendipity button.st-sd__fore-status { height: 20px; padding: 0 7px; font-size: 9.5px; }
+#st-serendipity .st-sd__sl-ruler { height: 18px; }
+#st-serendipity .st-sd__sl-ruler span { font-size: 8.5px; }
+#st-serendipity .st-sd__sl-track { margin: 9px 0 1px; }
+#st-serendipity .st-sd__sl-days { font-size: 8.5px; }
+#st-serendipity .st-sd__sl-aim { font-size: 11px; margin-top: 7px; }
+#st-serendipity .st-sd__sl-aim b { font-size: 8.5px; }
+#st-serendipity .st-sd__sl-summary { font-size: 11.5px; line-height: 1.75; }
+/* 人物 */
+#st-serendipity .st-sd__npc-list { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 9px; }
+#st-serendipity .st-sd__npc-item { padding: 12px 14px; }
+#st-serendipity .st-sd__npc-top { gap: 10px; }
+#st-serendipity .st-sd__npc-sigil { width: 32px; height: 32px; flex-basis: 32px; }
+#st-serendipity .st-sd__npc-sigil text { font-size: 15px; }
+#st-serendipity .st-sd__npc-cname { font-size: 14px; }
+#st-serendipity .st-sd__npc-meta { font-size: 9px; }
+#st-serendipity .st-sd__npc-cnote { font-size: 11.5px; line-height: 1.7; margin-top: 9px; }
+#st-serendipity .st-sd__npc-dl { gap: 4px 10px; margin-top: 9px; padding-top: 9px; }
+#st-serendipity .st-sd__npc-dl dt { font-size: 8.5px; padding-top: 2px; }
+#st-serendipity .st-sd__npc-dl dd { font-size: 11px; line-height: 1.65; }
+#st-serendipity .st-sd__pend-head { font-size: 11.5px; }
+#st-serendipity .st-sd__pend-head b, #st-serendipity .st-sd__pend-domain { font-size: 9px; }
+#st-serendipity .st-sd__rel-item { padding: 12px 14px 11px; }
+#st-serendipity .st-sd__rel-head { margin-bottom: 9px; }
+#st-serendipity .st-sd__rel-pair { font-size: 13px; gap: 3px 8px; }
+#st-serendipity .st-sd__rel-arrow { width: 34px; flex-basis: 34px; height: 8px; }
+#st-serendipity .st-sd__rel-chips { gap: 6px; margin-bottom: 9px; }
+#st-serendipity .st-sd__rel-chip { font-size: 11px; padding: 2px 8px; gap: 6px; }
+#st-serendipity .st-sd__rel-chip em { font-size: 8.5px; }
+#st-serendipity .st-sd__rel-row { padding: 5px 0; }
+#st-serendipity .st-sd__rel-row::before { top: 10px; width: 4px; height: 4px; }
+#st-serendipity .st-sd__rel-day { font-size: 9px; }
+#st-serendipity .st-sd__rel-to { font-size: 12px; }
+#st-serendipity .st-sd__rel-delta { font-size: 9px; }
+#st-serendipity .st-sd__rel-reason { font-size: 10.5px; }
+#st-serendipity .st-sd__rel-addhist { margin-top: 9px; padding-top: 9px; }
+#st-serendipity .st-sd__world-cat-title span { font-size: 9px; }
+#st-serendipity .st-sd__world-cat-title em { font-size: 8.5px; }
+#st-serendipity .st-sd__world-item { font-size: 11.5px; padding: 7px 2px 7px 16px; }
+#st-serendipity .st-sd__world-item::before { width: 4px; height: 4px; }
+/* 伏笔 / 检查 / 屏蔽词 / 指令 / 向量召回 */
+#st-serendipity .st-sd__fore { padding: 10px 2px; }
+#st-serendipity .st-sd__fore-head { gap: 11px; }
+#st-serendipity .st-sd__fore-steps i { width: 5px; height: 5px; }
+#st-serendipity .st-sd__fore-steps em { width: 6px; }
+#st-serendipity .st-sd__fore-title { font-size: 12.5px; }
+#st-serendipity .st-sd__fore-note { font-size: 11px; padding-left: 47px; }
+#st-serendipity .st-sd__check { padding: 10px 2px 10px 17px; gap: 11px; }
+#st-serendipity .st-sd__check::before { top: 15px; width: 5px; height: 5px; }
+#st-serendipity .st-sd__check-badge { font-size: 10px; flex-basis: 70px; }
+#st-serendipity .st-sd__check-badge b { font-size: 8.5px; }
+#st-serendipity .st-sd__check-text { font-size: 12px; line-height: 1.75; }
+#st-serendipity .st-sd__check-del { width: 22px; height: 22px; }
+#st-serendipity .st-sd__check-clear-state { gap: 12px; padding: 16px 4px; }
+#st-serendipity .st-sd__check-clear-state svg { width: 36px; height: 36px; flex-basis: 36px; }
+#st-serendipity .st-sd__check-clear-state strong { font-size: 13.5px; }
+#st-serendipity .st-sd__check-clear-state span { font-size: 10.5px; }
+#st-serendipity .st-sd__word-list { gap: 7px; }
+#st-serendipity .st-sd__word { height: 26px; padding: 0 5px 0 10px; gap: 7px; }
+#st-serendipity .st-sd__word-text { font-size: 12px; }
+#st-serendipity .st-sd__word-del, #st-serendipity .st-sd__instr-del { width: 18px; height: 18px; }
+#st-serendipity .st-sd__word-del svg, #st-serendipity .st-sd__instr-del svg { width: 7px; height: 7px; }
+#st-serendipity .st-sd__instr { padding: 10px 2px; gap: 11px; }
+#st-serendipity .st-sd__instr-no { font-size: 9px; }
+#st-serendipity .st-sd__instr-text { font-size: 12px; line-height: 1.75; }
+#st-serendipity .st-sd__recall-status { margin-bottom: 16px; gap: 6px; }
+#st-serendipity .st-sd__recall-chip { font-size: 10px; padding: 2px 8px; }
+#st-serendipity .st-sd__recall-chip em { font-size: 8.5px; }
+#st-serendipity .st-sd__recall-warn { font-size: 10.5px; }
+#st-serendipity .st-sd__recall-index-state { font-size: 9.5px; }
+#st-serendipity .st-sd__recall-item { padding: 10px 2px; gap: 11px; }
+#st-serendipity .st-sd__recall-rank { font-size: 9.5px; }
+#st-serendipity .st-sd__recall-meta { font-size: 9px; }
+#st-serendipity .st-sd__recall-score em { font-size: 9px; }
+#st-serendipity .st-sd__recall-text { font-size: 12px; line-height: 1.75; }
+
+/* 手机端：再收一点 */
+@media screen and (max-width: 1000px) {
+    #st-serendipity .st-sd__head { padding: 16px 18px 9px; }
+    #st-serendipity .st-sd__title { font-size: 20px; }
+    #st-serendipity .st-sd__brand { margin-top: 7px; }
+    #st-serendipity .st-sd__bindrow { margin-top: 9px; }
+    #st-serendipity .st-sd__tabs { padding: 0 8px; }
+    #st-serendipity .st-sd__tab { font-size: 11.5px; padding: 8px 8px 10px; }
+    #st-serendipity .st-sd__pane { padding: 16px 18px 26px; }
+    #st-serendipity .st-sd__story-hero strong { font-size: 24px; }
+    #st-serendipity .st-sd__axis-current strong { font-size: 18px; }
+    #st-serendipity .st-sd__mform-row.st-sd__mform-btns { padding-left: 0; }
+    #st-serendipity .st-sd__rail { padding-left: 20px; }
+    #st-serendipity .st-sd__rail-node { left: -19px; }
+    #st-serendipity .st-sd__tl-item::before { left: -17px; }
+    #st-serendipity .st-sd__fore-note { padding-left: 0; }
+}

@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.9.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.9.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
