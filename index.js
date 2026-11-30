@@ -24,7 +24,7 @@ import { oai_settings } from '../../../openai.js';
 import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.6'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.4.7'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5530,7 +5530,7 @@ function cycleStorylineStatus(sl) {
 
 // ---------------- 主题（仅本机偏好，存于全局设置，不进入任何聊天数据） ----------------
 const THEMES = [
-    { id: 'quiet', name: '静谧', desc: '暖白 · 灰玫瑰 · 编辑式排版（默认）', layout: 'plain', sw: ['#F8F6F2', '#CDB3B0', '#292724'] },
+    { id: 'quiet', name: '静谧', desc: '纯白 · 中性灰 · 编辑式排版（默认）', layout: 'plain', sw: ['#FFFFFF', '#8A8A8E', '#1A1A1A'] },
     { id: 'peach', name: '蜜桃牛奶', desc: '奶粉色 · 圆润卡片 · 软萌字体', layout: 'soft', sw: ['#FFF4F1', '#F59BB0', '#D4597A'] },
     { id: 'mint', name: '薄荷汽水', desc: '清爽薄荷 · 圆润卡片', layout: 'soft', sw: ['#F0FAF6', '#7CCBB0', '#2A8A6D'] },
     { id: 'lavender', name: '薰衣草', desc: '淡紫梦境 · 圆润卡片', layout: 'soft', sw: ['#F6F3FD', '#B7A3EB', '#7357C9'] },

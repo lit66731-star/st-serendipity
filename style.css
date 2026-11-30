@@ -1,30 +1,30 @@
 /* ==========================================================================
    Serendipity 面板样式
    视觉方向：Premium SaaS / Editorial UI / Swiss Modernism / Quiet Luxury
-   核心：克制的暖白 + 清晰的字体层级 + 精准间距 + 细线 + 极少量灰玫瑰点缀
+   核心：纯白 + 清晰的字体层级 + 精准间距 + 细线 + 中性灰点缀
    ========================================================================== */
 
 #st-serendipity {
     /* —— 设计 token —— */
-    --sd-bg: #F8F6F2;          /* 主背景：暖白 */
+    --sd-bg: #FFFFFF;          /* 主背景：纯白 */
     --sd-surface: #FFFFFF;     /* 需要抬升的块（时间锚点 / 编辑态） */
-    --sd-surface-2: #F0EDE8;   /* 极浅悬浮底 */
-    --sd-text: #292724;        /* 主文字 */
-    --sd-text-2: #817C76;      /* 次级文字 */
-    --sd-text-3: #A6A19B;      /* 辅助文字 / 占位 */
-    --sd-border: #E5E0DA;      /* 细线 */
-    --sd-border-2: #D6CFC7;    /* 输入/按钮描边 */
-    --sd-accent: #CDB3B0;      /* 灰玫瑰点缀（少量使用） */
-    --sd-accent-deep: #A98E8A;
-    --sd-accent-bg: #F1E9E6;   /* 灰玫瑰浅底 */
+    --sd-surface-2: #F5F5F6;   /* 极浅悬浮底（中性灰） */
+    --sd-text: #1A1A1A;        /* 主文字 */
+    --sd-text-2: #6B6B6F;      /* 次级文字 */
+    --sd-text-3: #9D9DA2;      /* 辅助文字 / 占位 */
+    --sd-border: #E8E8EA;      /* 细线 */
+    --sd-border-2: #D1D1D5;    /* 输入/按钮描边 */
+    --sd-accent: #8A8A8E;      /* 中性灰点缀（替代灰玫瑰） */
+    --sd-accent-deep: #5C5C60;
+    --sd-accent-bg: #F0F0F2;   /* 中性灰浅底 */
     --sd-ok: #7D9B80;
     --sd-ok-bg: #EBF1E8;
     --sd-warn: #A98A55;
     --sd-warn-bg: #F2EBDF;
     --sd-danger: #B0716B;
     --sd-danger-bg: #F4E9E7;
-    --sd-primary: #292724;       /* 主按钮底色 */
-    --sd-primary-hover: #3D3935;
+    --sd-primary: #1A1A1A;       /* 主按钮底色 */
+    --sd-primary-hover: #2F2F32;
     --sd-on-primary: #FFFFFF;
     --sd-r: 6px;                 /* 圆角：常规 / 大 / 小 */
     --sd-r-lg: 8px;
@@ -1983,9 +1983,9 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 }
 #st-serendipity input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"])::placeholder,
 #st-serendipity textarea::placeholder {
-    color: #A6A19B !important;
+    color: #9D9DA2 !important;
     opacity: 1 !important;
-    -webkit-text-fill-color: #A6A19B !important;
+    -webkit-text-fill-color: #9D9DA2 !important;
 }
 #st-serendipity select option {
     color: #1a1a1a !important;
@@ -2075,7 +2075,7 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 #st-serendipity input,
 #st-serendipity textarea,
 #st-serendipity [contenteditable="true"] {
-    caret-color: #292724 !important;
+    caret-color: #1A1A1A !important;
 }
 
 /* 文本选区：深底浅字，防止选区背景/文字同色或被刷透明 */
