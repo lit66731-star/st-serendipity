@@ -1375,111 +1375,88 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 .st-sd__world-item-text { flex: 1; min-width: 0; font-family: var(--sd-serif); line-height: 1.7; word-break: break-word; color: var(--sd-text) !important; }
 .st-sd__world-edit-text { flex: 1; min-width: 0; }
 
-/* ============ 剧情一致性检查（左侧色条 + 扁平行） ============ */
-.st-sd__check-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* ============ 一致性检查：类型代号 + 衬线正文 + 线稿 ×；无冲突时画线稿对勾 ============ */
+.st-sd__check-list { border-top: 1px solid var(--sd-border); }
 .st-sd__check {
+    position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding: 12px 2px 12px 12px;
-    border-left: 3px solid var(--sd-border-2);
+    gap: 14px;
+    padding: 14px 2px 14px 20px;
     border-bottom: 1px solid var(--sd-border);
     background: transparent;
 }
-.st-sd__check:last-child { border-bottom: none; }
-.st-sd__check--time { border-left-color: var(--sd-warn); }
-.st-sd__check--state { border-left-color: var(--sd-danger); }
-.st-sd__check-badge {
-    flex: 0 0 auto;
-    font-size: 11px;
-    font-weight: 600;
- color: var(--sd-text-3) !important;
-    letter-spacing: 0.2px;
-    white-space: nowrap;
-}
-.st-sd__check--time .st-sd__check-badge { color: var(--sd-warn) !important; }
-.st-sd__check--state .st-sd__check-badge { color: var(--sd-danger) !important; }
-.st-sd__check-text {
-    flex: 1;
-    min-width: 0;
-    font-size: 12.5px;
- color: var(--sd-text-2) !important;
-    line-height: 1.6;
-    word-break: break-word;
-}
+.st-sd__check::before { content: ""; position: absolute; left: 3px; top: 20px; width: 7px; height: 7px; border: 1px solid var(--sd-text-2); transform: rotate(45deg); }
+.st-sd__check--time::before { border-color: var(--sd-warn); }
+.st-sd__check--state::before { border-color: var(--sd-danger); background: var(--sd-danger); }
+.st-sd__check-badge { flex: 0 0 84px; display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; letter-spacing: 0.06em; color: var(--sd-text-2) !important; }
+.st-sd__check-badge b { font: 400 10px var(--sd-mono); letter-spacing: 0.2em; color: var(--sd-text) !important; }
+.st-sd__check--time .st-sd__check-badge, .st-sd__check--time .st-sd__check-badge b { color: var(--sd-warn) !important; }
+.st-sd__check--state .st-sd__check-badge, .st-sd__check--state .st-sd__check-badge b { color: var(--sd-danger) !important; }
+.st-sd__check-text { flex: 1; min-width: 0; font: 13.5px/1.85 var(--sd-serif); color: var(--sd-text) !important; word-break: break-word; }
 .st-sd__check-del {
-    width: 18px;
-    height: 18px;
     flex: 0 0 auto;
-    border: none;
-    background: transparent;
- color: var(--sd-text-3) !important;
-    border-radius: 50%;
-    font-size: 12px;
-    line-height: 1;
-    cursor: pointer;
+    width: 26px;
+    height: 26px;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s, color 0.15s;
-}
-.st-sd__check-del:hover { background: var(--sd-danger-bg); color: var(--sd-danger) !important; }
-
-/* ============ 伏笔 / 未完成事项 ============ */
-.st-sd__fore-list { flex: 1; min-height: 0; overflow-y: auto; }
-.st-sd__fore {
-    padding: 12px 2px;
-    border-bottom: 1px solid var(--sd-border);
+    border: 1px solid transparent;
+    border-radius: 0;
     background: transparent;
-}
-.st-sd__fore:last-child { border-bottom: none; }
-.st-sd__fore--edit {
-    background: var(--sd-surface);
-    border: 1px solid var(--sd-accent);
-    border-radius: var(--sd-r-lg);
-    padding: 12px;
-    margin: 4px 0 10px;
-}
-.st-sd__fore-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-.st-sd__fore-status {
-    flex: 0 0 auto;
-    border: none;
-    border-radius: 999px;
-    padding: 2px 11px;
-    font-size: 11px;
-    font-weight: 550;
-    letter-spacing: 0.2px;
     cursor: pointer;
-    transition: filter 0.15s;
+    transition: border-color 0.2s;
 }
-.st-sd__fore-status:hover { filter: brightness(0.96); }
-.st-sd__fore-status--open { background: var(--sd-accent-bg); color: var(--sd-accent-deep) !important; }
-.st-sd__fore-status--done { background: var(--sd-ok-bg); color: var(--sd-ok) !important; text-decoration: line-through; }
-.st-sd__fore-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 12.5px;
- color: var(--sd-text) !important;
-    line-height: 1.6;
-    word-break: break-word;
+.st-sd__check-del svg { width: 10px; height: 10px; }
+.st-sd__check-del svg path { stroke: var(--sd-text-3); stroke-width: 1.2; fill: none; }
+.st-sd__check-del:hover { border-color: var(--sd-danger); background: transparent; }
+.st-sd__check-del:hover svg path { stroke: var(--sd-danger); }
+.st-sd__check-clear-state { display: flex; align-items: center; gap: 16px; padding: 22px 4px; }
+.st-sd__check-clear-state svg { flex: 0 0 48px; width: 48px; height: 48px; }
+.st-sd__check-clear-state svg * { fill: none; stroke: var(--sd-text); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-sd__check-clear-state svg .soft { stroke: var(--sd-border-2); }
+.st-sd__check-clear-state strong { display: block; font: 400 17px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text) !important; }
+.st-sd__check-clear-state span { display: block; margin-top: 4px; font-size: 12px; color: var(--sd-text-3) !important; }
+.st-sd__pane[data-pane="check"] .st-sd__check-run { margin-left: 0; }
+
+/* ============ 伏笔：四步进度菱形（未揭示 → 未解决 → 进行中 → 已回收）+ 衬线标题 + 状态签 ============ */
+.st-sd__fore-list { border-top: 1px solid var(--sd-border); margin-top: 6px; }
+.st-sd__fore { padding: 14px 2px; border-bottom: 1px solid var(--sd-border); background: transparent; }
+.st-sd__fore--edit { padding: 14px; margin: 8px 0; border: 1px solid var(--sd-text); border-radius: 0; background: var(--sd-surface); }
+.st-sd__fore-head { display: flex; align-items: center; gap: 14px; }
+.st-sd__fore-steps { flex: 0 0 auto; display: inline-flex; align-items: center; }
+.st-sd__fore-steps i { width: 7px; height: 7px; border: 1px solid var(--sd-border-2); transform: rotate(45deg); }
+.st-sd__fore-steps i.is-past { border-color: var(--sd-text-2); }
+.st-sd__fore-steps i.is-now { border-color: var(--sd-text); background: var(--sd-text); }
+.st-sd__fore-steps em { width: 8px; height: 1px; background: var(--sd-border-2); }
+.st-sd__fore.is-done .st-sd__fore-steps i { border-color: var(--sd-text-3); background: transparent; }
+.st-sd__fore.is-done .st-sd__fore-steps i.is-now { background: var(--sd-text-3); }
+.st-sd__fore-title { flex: 1; min-width: 0; font: 15px/1.6 var(--sd-serif); letter-spacing: 0.03em; color: var(--sd-text) !important; word-break: break-word; }
+.st-sd__fore.is-done .st-sd__fore-title { color: var(--sd-text-3) !important; text-decoration: line-through; text-decoration-color: var(--sd-border-2); }
+button.st-sd__fore-status {
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--sd-text);
+    border-radius: 0;
+    background: transparent;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    color: var(--sd-text) !important;
+    transition: background 0.2s, color 0.2s;
 }
-.st-sd__fore-note {
-    margin-top: 6px;
-    font-size: 12px;
- color: var(--sd-text-3) !important;
-    line-height: 1.6;
-    word-break: break-word;
+button.st-sd__fore-status:hover { background: var(--sd-text); color: var(--sd-bg) !important; filter: none; }
+button.st-sd__fore-status--done { border-style: dashed; border-color: var(--sd-border-2); color: var(--sd-text-3) !important; text-decoration: none; }
+.st-sd__fore-note { margin-top: 6px; padding-left: 60px; font-size: 12.5px; line-height: 1.7; color: var(--sd-text-2) !important; word-break: break-word; }
+.st-sd__fore-e-title, .st-sd__fore-e-note { display: block; width: 100%; margin-bottom: 8px; }
+.st-sd__fore-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+@media screen and (max-width: 1000px) {
+    .st-sd__fore-head { flex-wrap: wrap; gap: 8px 12px; }
+    .st-sd__fore-title { flex-basis: calc(100% - 80px); }
+    .st-sd__fore-note { padding-left: 0; }
+    .st-sd__check-badge { flex-basis: 64px; }
 }
-.st-sd__fore-e-title, .st-sd__fore-e-note {
-    display: block;
-    width: 100%;
-    margin-bottom: 6px;
-}
-.st-sd__fore-actions { display: flex; gap: 6px; justify-content: flex-end; }
 
 /* ============ 剧情线：共用天数标尺 + 每条线一道时间线段（实线=进行中 / 灰线封口=已结束 / 点线=搁置） ============ */
 .st-sd__sl-ruler {

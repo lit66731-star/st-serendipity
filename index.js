@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.8.3'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.8.4'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5924,17 +5924,20 @@ function renderChecks() {
     const toggle = $('#st-serendipity .st-sd__check-toggle');
     if (toggle.length) toggle.prop('checked', !!settings.injectChecks);
     $('#st-serendipity .st-sd__fix-toggle').prop('checked', !!settings.autoFixTime);
+    $('#st-serendipity .st-sd__check-count').text(settings.checks.length ? settings.checks.length + ' 处冲突' : '无冲突');
     if (!settings.checks.length) {
-        list.html('<div class="st-sd__empty">暂无冲突。点上方「立即检查」让模型对照时间线/世界状态/记忆排查矛盾（每次只调用一次模型）。</div>');
+        list.html('<div class="st-sd__check-clear-state"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle class="soft" cx="24" cy="24" r="16"/><path d="M16 24.5l5.5 5.5L33 18.5"/></svg>'
+            + '<div><strong>未发现冲突</strong><span>点「立即检查」让模型排查一次（只调用一次模型）。</span></div></div>');
         return;
     }
+    const codes = { time: 'TIME', state: 'STATE', other: 'OTHER' };
     list.html(settings.checks.map(c => {
         const label = CHECK_TYPE_LABELS[c.type] || '其他';
         const cls = c.type === 'time' ? 'st-sd__check--time' : (c.type === 'state' ? 'st-sd__check--state' : 'st-sd__check--other');
         return '<div class="st-sd__check ' + cls + '" data-id="' + c.id + '">'
-            + '<span class="st-sd__check-badge">⚠ ' + escapeHtml(label) + '</span>'
+            + '<span class="st-sd__check-badge"><b>' + (codes[c.type] || 'OTHER') + '</b>' + escapeHtml(label) + '</span>'
             + '<span class="st-sd__check-text">' + escapeHtml(c.text) + '</span>'
-            + '<button type="button" class="st-sd__check-del" data-id="' + c.id + '" title="忽略此条">×</button>'
+            + '<button type="button" class="st-sd__check-del" data-id="' + c.id + '" title="忽略此条" aria-label="忽略此条"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11"/></svg></button>'
             + '</div>';
     }).join(''));
 }
@@ -5957,8 +5960,10 @@ function renderForeshadows() {
     const toggle = $('#st-serendipity .st-sd__fore-toggle');
     if (toggle.length) toggle.prop('checked', !!settings.injectForeshadows);
     updateForeshadowBadge();
+    const open = settings.foreshadows.filter(f => f.status !== '已回收').length;
+    $('#st-serendipity .st-sd__fore-count').text(settings.foreshadows.length ? (open + ' 未回收 / ' + settings.foreshadows.length) : '0 条');
     if (!settings.foreshadows.length) {
-        list.html('<div class="st-sd__empty">暂无伏笔。把还没揭晓的悬念 / 未完成的承诺记下来，之后回来切换状态回收。</div>');
+        list.html('<div class="st-sd__floor-empty">暂无伏笔。把还没揭晓的悬念、没做完的承诺记下来，之后回来一步步推进到「已回收」。</div>');
         return;
     }
     const order = { '未揭示': 0, '进行中': 1, '未解决': 2, '已回收': 3 };
@@ -5972,10 +5977,13 @@ function renderForeshadows() {
                 + '</div>';
         }
         const cls = f.status === '已回收' ? 'st-sd__fore-status--done' : 'st-sd__fore-status--open';
-        return '<div class="st-sd__fore" data-id="' + f.id + '">'
+        const step = Math.max(0, FORESHADOW_STATUSES.indexOf(f.status));
+        const steps = FORESHADOW_STATUSES.map((_, k) => '<i class="' + (k < step ? 'is-past' : k === step ? 'is-now' : '') + '"></i>').join('<em></em>');
+        return '<div class="st-sd__fore' + (f.status === '已回收' ? ' is-done' : '') + '" data-id="' + f.id + '">'
             + '<div class="st-sd__fore-head">'
-            + '<button type="button" class="st-sd__fore-status ' + cls + '" data-id="' + f.id + '" title="点击切换状态（' + FORESHADOW_STATUSES.join(' / ') + '）">' + escapeHtml(f.status) + '</button>'
+            + '<span class="st-sd__fore-steps" aria-hidden="true">' + steps + '</span>'
             + '<span class="st-sd__fore-title">' + escapeHtml(f.title) + '</span>'
+            + '<button type="button" class="st-sd__fore-status ' + cls + '" data-id="' + f.id + '" title="点击推进一步（' + FORESHADOW_STATUSES.join(' → ') + '）">' + escapeHtml(f.status) + '</button>'
             + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__fore-edit" data-id="' + f.id + '">编辑</button><button type="button" class="st-sd__fore-del" data-id="' + f.id + '">删除</button></span>'
             + '</div>'
             + (f.note ? '<div class="st-sd__fore-note">' + escapeHtml(f.note) + '</div>' : '')
@@ -6359,8 +6367,9 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="fore" style="display:none">
+        <div class="st-sd__sec"><b>01</b><h3>伏笔</h3><i></i><span class="st-sd__fore-count"></span></div>
         <div class="st-sd__add-row">
-          <input type="text" class="st-sd__fore-input" placeholder="伏笔/未完成事项，如「那封没拆的信」">
+          <input type="text" class="st-sd__fore-input" placeholder="记下一条伏笔或没做完的事，如「那封没拆的信」">
           <button type="button" class="st-sd__fore-add">添加</button>
         </div>
         <div class="st-sd__toolbar">
@@ -6369,13 +6378,13 @@ function buildPanel() {
           </label>
           <span class="st-sd__label">把未完成伏笔注入正文提醒模型</span>
         </div>
-        <div class="st-sd__hint">点状态标签切换「未揭示 / 未解决 / 进行中 / 已回收」。未完成的伏笔会显示在页签角标；默认不注入正文，开启上方开关后提醒模型别遗忘、别提前说破。</div>
         <div class="st-sd__fore-list"></div>
+        <div class="st-sd__hint">每条伏笔走四步：未揭示 → 未解决 → 进行中 → 已回收，点状态签往下走一步。默认不注入正文；打开上面的开关后，会提醒模型别忘了、也别提前说破。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="check" style="display:none">
+        <div class="st-sd__sec"><b>01</b><h3>一致性检查</h3><i></i><span class="st-sd__check-count"></span></div>
         <div class="st-sd__toolbar">
-          <span class="st-sd__label">剧情一致性</span>
           <button type="button" class="st-sd__check-run">立即检查</button>
           <button type="button" class="st-sd__check-fix" title="删除重复时间线、压回超出当前天数的数据、补全记忆缺失的天数；不改模型生成的文本">修复时间数据</button>
           <button type="button" class="st-sd__check-clear">清空</button>
@@ -6392,8 +6401,8 @@ function buildPanel() {
           </label>
           <span class="st-sd__label">每轮总结后自动修复时间数据</span>
         </div>
-        <div class="st-sd__hint">让模型对照「当前时间轴 + 已有时间线/世界状态/记忆」排查矛盾（如：记忆里第12天发生的事、当前才第10天；某人已离开却仍出场）。只在点按钮时调用一次模型；开启上方开关后，已发现的冲突会注入每轮正文提醒模型避免重犯。</div>
         <div class="st-sd__check-list"></div>
+        <div class="st-sd__hint">让模型对照时间轴、时间线、物品日程排查矛盾（比如当前才第 10 天，却出现了第 12 天的事；某人已经离开却又出场）。只在点「立即检查」时调用一次模型。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="model">
