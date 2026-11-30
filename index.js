@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.12.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.12.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3705,8 +3705,16 @@ async function injectToWorldBook() {
             toastr.warning('请先在上方选择一个世界书');
             return;
         }
-        if (!settings.permanentMemories.length) {
-            toastr.warning('当前还没有永久记忆，先积累一些记忆再归档');
+        // 归档来源：剧情历史（各段 + 手动补记）+ 分层概要 + 日记
+        const sources = [];
+        for (const h of (settings.charHistory || [])) if (h && h.text) {
+            const manual = h.from == null && h.to == null;
+            sources.push({ title: manual ? '手动补记 · ' + h.text.slice(0, 16) : '剧情历史 第' + h.from + '–' + h.to + '楼', text: h.text, day: h.day });
+        }
+        for (const c of (settings.charChapters || [])) if (c && c.text) sources.push({ title: '剧情概要·' + (HIST_LEVEL_NAMES[c.level] || '章') + ' 第' + c.from + '–' + c.to + '楼', text: c.text, day: c.dayTo });
+        for (const d of (settings.diary || [])) if (d && d.text) sources.push({ title: '日记 第' + d.day + '天', text: d.text, day: d.day });
+        if (!sources.length) {
+            toastr.warning('当前还没有剧情历史或日记，先跑一段剧情再归档');
             return;
         }
         const data = await loadWorldInfo(worldName);
@@ -3725,14 +3733,17 @@ async function injectToWorldBook() {
             }
         }
         const charFile = currentCharFileName();
-        let written = 0;
-        for (const m of settings.permanentMemories) {
-            if (!m || !m.text) continue;
+        const existing = new Set(Object.values(data.entries).map(it => it && it.comment).filter(Boolean));
+        let written = 0, skipped = 0;
+        for (const src of sources) {
+            const comment = '[Serendipity] ' + src.title;
+            if (existing.has(comment)) { skipped++; continue; } // 已归档过，反复点击不重复写
             const entry = createWorldInfoEntry(worldName, data);
             if (!entry) continue;
-            entry.comment = memoryEntryComment(m);
-            entry.content = memoryEntryContent(m);
-            entry.key = memoryKeywords(m);        // 关键词：按人物/地点等召回
+            existing.add(comment);
+            entry.comment = comment;
+            entry.content = (src.day != null ? '【第' + src.day + '天】' : '') + src.text;
+            entry.key = memoryKeywords({ text: src.text, entityRef: '', storyLocation: '' }); // 关键词：正文里出现的人物/地点
             entry.constant = false;               // 不常驻，靠关键词触发按需召回
             entry.selective = false;              // 关键修复：设为 false 允许主关键词按需召回
             entry.keysecondary = [];
@@ -3744,7 +3755,8 @@ async function injectToWorldBook() {
             written++;
         }
         if (!written) {
-            toastr.error('在世界书中创建条目失败');
+            if (skipped) toastr.info('没有新内容需要归档（' + skipped + ' 条已在世界书里）');
+            else toastr.error('在世界书中创建条目失败');
             return;
         }
         await saveWorldInfo(worldName, data, true);
@@ -3754,9 +3766,9 @@ async function injectToWorldBook() {
         updatePromptInjection();
         renderMemories();
         if (isWorldBookActive(worldName)) {
-            toastr.success('已归档 ' + written + ' 条永久记忆到世界书「' + worldName + '」（原文保留在记忆面板，世界书为外部副本）');
+            toastr.success('已归档 ' + written + ' 条剧情历史 / 日记到世界书「' + worldName + '」' + (skipped ? '（' + skipped + ' 条已存在，跳过）' : ''));
         } else {
-            toastr.warning('已归档 ' + written + ' 条永久记忆到世界书「' + worldName + '」，但这本世界书还没激活，模型暂时读不到。请到酒馆世界书界面把它设为全局世界书，或绑定到此角色。');
+            toastr.warning('已归档 ' + written + ' 条剧情历史 / 日记到世界书「' + worldName + '」，但这本世界书还没激活，模型暂时读不到。请到酒馆世界书界面把它设为全局世界书，或绑定到此角色。');
         }
     } catch (e) {
         console.error('[Serendipity] 注入世界书失败：', e);
@@ -5882,7 +5894,15 @@ function exportMemories() {
             lines.push('');
         }
     };
-    tier('永久记忆', settings.permanentMemories);
+    // 永不遗忘 / 剧情历史 / 分层概要 / 日记
+    const section = (title, rows) => { if (!rows.length) return; lines.push('========== ' + title + ' =========='); for (const r of rows) { lines.push(r); lines.push(''); } };
+    section('永不遗忘', (settings.pinnedFacts || []).map(p => (p.day != null ? '[第' + p.day + '天] ' : '') + p.text));
+    section('剧情历史', (settings.charHistory || []).filter(h => h && h.text).slice().sort((a, b) => (a.from == null ? 1e9 : a.from) - (b.from == null ? 1e9 : b.from))
+        .map(h => '[' + (h.from == null ? '手动补记' : '第' + h.from + '–' + h.to + '楼') + (h.day != null ? ' · 第' + h.day + '天' : '') + ']\n' + h.text));
+    section('分层概要', (settings.charChapters || []).slice().sort((a, b) => a.from - b.from || b.level - a.level)
+        .map(c => '[' + (HIST_LEVEL_NAMES[c.level] || '章') + ' · 第' + c.from + '–' + c.to + '楼]\n' + c.text));
+    section('日记', (settings.diary || []).slice().sort((a, b) => (a.day || 0) - (b.day || 0)).map(d => '[第' + d.day + '天]\n' + d.text));
+    tier('永久记忆（旧版数据）', settings.permanentMemories || []);
 
     // 时间线
     lines.push('========== 时间线 ==========');
