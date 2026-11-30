@@ -1608,26 +1608,45 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 }
 .st-sd__section-title:first-child { margin-top: 0; }
 
-/* 摘要状态概览（已录入/未摘要/失败/未录入） */
+/* 摘要状态按楼层：每楼一个 #NNN 胶囊 + 图例，四类颜色区分 */
 .st-sd__summary-status { margin-bottom: 4px; }
-.st-sd__status-grid { display: flex; gap: 8px; flex-wrap: wrap; }
-.st-sd__status-item {
-    flex: 1 1 0;
-    min-width: 68px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 8px 6px;
+.st-sd__legend-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 2px 0 8px; }
+.st-sd__legend { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--sd-text-2); }
+.st-sd__legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.st-sd__legend.is-done i { background: var(--sd-ok); }
+.st-sd__legend.is-pending i { background: var(--sd-accent-deep); }
+.st-sd__legend.is-failed i { background: var(--sd-danger); }
+.st-sd__legend.is-unrecorded i { background: var(--sd-warn); }
+.st-sd__floor-grid { display: flex; flex-wrap: wrap; gap: 5px; max-height: 240px; overflow-y: auto; padding: 2px; }
+.st-sd__floor-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; line-height: 1;
+    padding: 4px 7px;
+    border-radius: 999px;
     border: 1px solid var(--sd-border);
-    border-radius: var(--sd-r);
     background: var(--sd-surface);
+    color: var(--sd-text-2);
+    cursor: default;
+    white-space: nowrap;
 }
-.st-sd__status-num { font-size: 18px; font-weight: 700; line-height: 1.2; color: var(--sd-text); }
-.st-sd__status-txt { font-size: 12px; color: var(--sd-text-2); margin-top: 3px; }
-.st-sd__status-item.is-done .st-sd__status-num { color: var(--sd-ok); }
-.st-sd__status-item.is-fail .st-sd__status-num { color: var(--sd-danger); }
-.st-sd__status-item.is-skip .st-sd__status-num { color: var(--sd-warn); }
-.st-sd__status-item.is-pending .st-sd__status-num { color: var(--sd-accent-deep); }
+.st-sd__floor-pill.is-done { color: var(--sd-ok); background: var(--sd-ok-bg); border-color: transparent; }
+.st-sd__floor-pill.is-pending { color: var(--sd-accent-deep); }
+.st-sd__floor-pill.is-failed { color: var(--sd-danger); background: var(--sd-danger-bg); border-color: transparent; }
+.st-sd__floor-pill.is-unrecorded { color: var(--sd-warn); background: var(--sd-warn-bg); border-color: transparent; }
+
+/* 记忆条目附加徽标（重大事件/纪念日/衣着/物品） */
+.st-sd__memory-extra {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--sd-surface-2);
+    color: var(--sd-text-2);
+    border: 1px solid var(--sd-border);
+    margin-left: 4px;
+    vertical-align: middle;
+    white-space: nowrap;
+}
 
 /* 「人物」页三块纵向堆叠：整页上下滚动翻阅，列表不抢占等分高度、不挤在一起 */
 .st-sd__pane[data-pane="people"] {

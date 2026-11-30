@@ -73,7 +73,7 @@ t('归一化：补默认、权重钳制 S/A/B、物品结构', () => {
 // 6. 迁移：短期+长期 → 永久记忆，原文进 event、字段映射、数据不丢
 t('迁移：旧短期/长期 → 永久记忆，字段映射、原文保留', () => {
     const memories = [
-        { id: 's1', text: '在清河镇吃了碗面', storyDay: 1, storyPeriod: '午后', storyLocation: '清河镇', storyTime: '第1天 午后', importance: 'A', src: 'k1', srcSig: 'sig1' },
+        { id: 's1', text: '在清河镇吃了碗面', storyDay: 1, storyPeriod: '午后', storyLocation: '清河镇', storyTime: '第1天 午后', importance: 'A', src: 'k1', srcSig: 'sig1', entityRef: '@e1', srcIdx: 3, time: 123 },
     ];
     const longMemories = [
         { id: 'l1', text: '沈昭与你在清河镇初识，结伴而行', storyDay: 5, dayFrom: 1, dayTo: 5, storyLocation: '清河镇', importance: 'S' },
@@ -86,6 +86,13 @@ t('迁移：旧短期/长期 → 永久记忆，字段映射、原文保留', ()
     assert.strictEqual(pm[0].importance, 'A');
     assert.strictEqual(pm[0].tier, 'short');
     assert.strictEqual(pm[0].src, 'k1');
+    // 旧字段兼容副本：现有 index.js 渲染/注入/召回/编辑直接读这些键，迁移后必须保留
+    assert.strictEqual(pm[0].text, '在清河镇吃了碗面');
+    assert.strictEqual(pm[0].storyDay, 1);
+    assert.strictEqual(pm[0].storyLocation, '清河镇');
+    assert.strictEqual(pm[0].entityRef, '@e1');
+    assert.strictEqual(pm[0].srcIdx, 3);
+    assert.strictEqual(pm[0].time, 123);
     assert.strictEqual(pm[1].tier, 'long');
     assert.strictEqual(pm[1].dayFrom, 1);
     assert.strictEqual(pm[1].dayTo, 5);

@@ -60,18 +60,26 @@ export function upsertLocation(locations, { name, day, period, event }) {
 }
 
 // 归一化一条永久记忆记录：缺失字段补默认、权重白名单、物品结构规范化
+// 同时带出「旧字段兼容」副本（text/storyDay/storyLocation/storyPeriod/entityRef/srcIdx/time），
+// 让 index.js 里既有渲染/注入/召回/对账/编辑代码无需全量改引用点就能直接读永久记忆。
 export function normalizePermanentMemory(m) {
     const mem = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
     const imp = String(mem.importance || 'B').toUpperCase();
+    const event = typeof mem.event === 'string' && mem.event ? mem.event
+        : (typeof mem.text === 'string' ? mem.text : '');
+    const day = toDay(mem.day);
+    const location = typeof mem.location === 'string' ? mem.location : '';
+    const period = typeof mem.period === 'string' ? mem.period : '';
+    const storyTime = typeof mem.storyTime === 'string' ? mem.storyTime : '';
+    const createdAt = Number(mem.createdAt) || Number(mem.time) || Date.now();
     return {
         id: typeof mem.id === 'string' && mem.id ? mem.id
             : ('mem-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)),
-        day: toDay(mem.day),
-        period: typeof mem.period === 'string' ? mem.period : '',
-        storyTime: typeof mem.storyTime === 'string' ? mem.storyTime : '',
-        location: typeof mem.location === 'string' ? mem.location : '',
-        event: typeof mem.event === 'string' && mem.event ? mem.event
-            : (typeof mem.text === 'string' ? mem.text : ''),
+        day,
+        period,
+        storyTime,
+        location,
+        event,
         clothing: typeof mem.clothing === 'string' ? mem.clothing : '',
         items: Array.isArray(mem.items)
             ? mem.items.map(it => ({ name: typeof it.name === 'string' ? it.name : String(it || ''), used: !!it.used }))
@@ -84,9 +92,17 @@ export function normalizePermanentMemory(m) {
         tier: mem.tier === 'long' ? 'long' : 'short',
         dayFrom: toDay(mem.dayFrom),
         dayTo: toDay(mem.dayTo),
-        createdAt: Number(mem.createdAt) || Number(mem.time) || Date.now(),
+        createdAt,
         src: typeof mem.src === 'string' ? mem.src : null,
         srcSig: typeof mem.srcSig === 'string' ? mem.srcSig : null,
+        // —— 旧字段兼容副本（index.js 现有代码直接读这些键）——
+        text: event,
+        storyDay: day,
+        storyLocation: typeof mem.storyLocation === 'string' ? mem.storyLocation : location,
+        storyPeriod: typeof mem.storyPeriod === 'string' ? mem.storyPeriod : period,
+        entityRef: typeof mem.entityRef === 'string' ? mem.entityRef : '',
+        srcIdx: (mem.srcIdx == null || Number.isNaN(Number(mem.srcIdx))) ? null : Number(mem.srcIdx),
+        time: Number(mem.time) || createdAt,
     };
 }
 

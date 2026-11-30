@@ -22,9 +22,10 @@ import { getStringHash, copyText } from '../../../utils.js';
 import { textgen_types, textgenerationwebui_settings } from '../../../textgen-settings.js';
 import { oai_settings } from '../../../openai.js';
 import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
+import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.8'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.4.9'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -341,8 +342,10 @@ const TX_LIMIT = 50; // 每类事务记录最多保留条数（只留最近做�
 function freshCharSettings() {
     return {
         schemaVersion: 1,      // 数据结构版本号（迁移/校验用，M01/M06）
-        memories: [],           // 短期记忆（详细总结）[{ id, time, text }]
-        longMemories: [],       // 长期记忆（短期满 10 合并而来；满 10 提醒归档到世界书）
+        memories: [],           // 旧档：短期记忆——已并入 permanentMemories，仅迁移兼容保留
+        longMemories: [],       // 旧档：长期记忆——已并入 permanentMemories，仅迁移兼容保留
+        permanentMemories: [],  // 永久记忆（唯一记忆档）：每轮总结叠加、永不删除；含 时间/地点/事件/衣着/物品(使用与否)/重大事件/纪念日/权重(S/A/B)
+        permanentMigrated: false, // 是否已把旧 短期/长期 迁移进 permanentMemories（一次性，防重复迁移）
         memoryEnabled: true,    // 自动记忆开关
         summarizeEvery: 1,      // 每 N 轮总结一次（1=每轮都总结）
         summaryTranscriptMax: 24000, // 单次总结发给模型的对话字数上限（开场白与最新两条一定保留，中间超出的省略；可在「记忆」页按模型上下文调整）
@@ -407,12 +410,12 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
     // 记忆重要度：非 S/A/B 一律归为 ''（未评级，注入时按 B 处理）
-    for (const arr of [cs.memories, cs.longMemories]) {
+    for (const arr of [cs.memories, cs.longMemories, cs.permanentMemories]) {
         for (const m of arr) {
             if (m.importance !== 'S' && m.importance !== 'A' && m.importance !== 'B') m.importance = '';
             m.entityRef = typeof m.entityRef === 'string' ? m.entityRef : ''; // 关联角色实体（空=未关联）
@@ -423,11 +426,13 @@ function normalizeCharSettings(cs) {
         cs.entities = cs.npcs.concat(cs.entities);
     }
     delete cs.npcs;
-    // 迁移：旧版「永久记忆」档已取消，原永久记忆并入长期记忆（随后一起归档到世界书）
-    if (Array.isArray(cs.permanentMemories) && cs.permanentMemories.length) {
-        cs.longMemories = [...cs.permanentMemories, ...cs.longMemories];
+    // 迁移：短期 + 长期 → 永久记忆（一次性；数据保留，原文进 event、字段尽力映射；旧数组清空避免双份注入）
+    if (!cs.permanentMigrated && (cs.memories.length || cs.longMemories.length)) {
+        cs.permanentMemories = migrateToPermanentMemory({ memories: cs.memories, longMemories: cs.longMemories });
+        cs.memories = [];
+        cs.longMemories = [];
     }
-    delete cs.permanentMemories;
+    cs.permanentMigrated = true;
     cs.worldState = cs.worldState.filter(e => e && typeof e.cat === 'string' && typeof e.text === 'string').map(e => ({
         id: e.id || uid(),
         cat: e.cat,
@@ -1493,7 +1498,8 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
             '【关键事件】本段发生的关键事件',
             '【角色衣着】' + charName + '的衣着',
             '【用户衣着】' + userName + '的衣着',
-            '【物品】出现或获得的物品',
+            '【物品】出现或获得的物品，逐项注明「已使用/未使用」，用顿号分隔',
+            '【纪念日】本段是否出现值得纪念的日子（纪念日/特殊日子/初次发生的重要事情），写出纪念日名称及为什么值得纪念；没有写「无」',
             '【约定/承诺】新产生的约定或承诺',
             '【已完成约定】已完成的约定或承诺',
             '【详细总结】本段对话的详细总结',
@@ -1605,11 +1611,11 @@ function applyPendingJump() {
     if (p.location) settings.storyLocation = p.location;
     if (p.storyTime) settings.storyTime = p.storyTime;
     if (!p.recollection) pushTimelineEntry(p.day, settings.storyTime, p.location, p.event, p.period);
-    for (const m of settings.memories) {
+    for (const m of settings.permanentMemories) {
         if (!p.memIds.includes(m.id)) continue;
-        m.storyDay = p.day;
-        if (p.period) m.storyPeriod = p.period;
-        if (p.location) m.storyLocation = p.location;
+        m.storyDay = p.day; m.day = p.day;
+        if (p.period) { m.storyPeriod = p.period; m.period = p.period; }
+        if (p.location) { m.storyLocation = p.location; m.location = p.location; }
         if (p.storyTime) m.storyTime = p.storyTime;
     }
 }
@@ -1934,6 +1940,51 @@ function extractImportance(text) {
     const v = m[1].trim().toUpperCase().replace(/[^SAB]/g, '');
     return (v === 'S' || v === 'A') ? v : 'B';
 }
+// 从总结结果里解析【地点】行
+function extractLocation(text) {
+    const m = String(text).match(/【地点】\s*([^\n]+)/);
+    return (m && m[1] && m[1].trim() !== '无') ? m[1].trim() : '';
+}
+// 从总结结果里解析衣着：角色衣着 + 用户衣着合并成一行
+function extractClothing(text) {
+    const s = String(text);
+    const c = s.match(/【角色衣着】\s*([^\n]+)/);
+    const u = s.match(/【用户衣着】\s*([^\n]+)/);
+    const parts = [];
+    if (c && c[1] && c[1].trim() !== '无') parts.push('角色：' + c[1].trim());
+    if (u && u[1] && u[1].trim() !== '无') parts.push('用户：' + u[1].trim());
+    return parts.join('；');
+}
+// 从总结结果里解析【物品】行 → [{ name, used }]（逐项标注是否使用）
+function extractItems(text) {
+    const m = String(text).match(/【物品】\s*([^\n]+)/);
+    if (!m || !m[1]) return [];
+    const raw = m[1].trim();
+    if (!raw || raw === '无') return [];
+    const out = [];
+    for (const seg of raw.split(/[、，,；;]/)) {
+        const s = seg.trim();
+        if (!s) continue;
+        let name = s, used = false;
+        const um = s.match(/[（(]?\s*(已使用|未使用|使用中|未用)\s*[）)]?$/);
+        if (um) {
+            name = s.slice(0, um.index).replace(/[（(]\s*$/, '').trim();
+            used = um[1] === '已使用' || um[1] === '使用中';
+        }
+        if (name) out.push({ name, used });
+    }
+    return out;
+}
+// 从总结结果里解析【纪念日】行 → { name, reason } | null
+function extractAnniversary(text) {
+    const m = String(text).match(/【纪念日】\s*([^\n]+)/);
+    if (!m || !m[1]) return null;
+    const raw = m[1].trim();
+    if (!raw || raw === '无') return null;
+    const segs = raw.split(/[：:]/);
+    if (segs.length >= 2) return { name: segs[0].trim(), reason: segs.slice(1).join('：').trim() };
+    return { name: raw, reason: '' };
+}
 // 从总结结果里解析【人物档案】行 → [{ name, age, note, world, timeline, identity, body, mind, goal, secret, promise }]（过滤代词/空名/「无」；「空」保留为清除标记）
 function extractEntityInfos(text) {
     const m = String(text).match(/【人物档案】\s*([^\n]+)/);
@@ -2091,12 +2142,10 @@ function localConsistencyCheck() {
             }
         }
     }
-    for (const arr of [settings.memories, settings.longMemories]) {
-        for (const m of arr) {
-            if (m.storyDay != null && m.storyDay > cur) {
-                const text = '记忆里有「第' + m.storyDay + '天」的内容，但当前剧情才进行到第' + cur + '天';
-                if (!seen.has(text)) { seen.add(text); items.push({ type: 'time', text }); }
-            }
+    for (const m of settings.permanentMemories) {
+        if (m.storyDay != null && m.storyDay > cur) {
+            const text = '记忆里有「第' + m.storyDay + '天」的内容，但当前剧情才进行到第' + cur + '天';
+            if (!seen.has(text)) { seen.add(text); items.push({ type: 'time', text }); }
         }
     }
     return items;
@@ -2130,21 +2179,17 @@ function repairTimeData() {
                 e.origDay = e.day; e.day = cur; n++;
             }
         }
-        for (const arr of [settings.memories, settings.longMemories]) {
-            for (const m of arr) {
-                if (m.storyDay != null && m.storyDay > cur) {
-                    logTimeFix('一条记忆的天数从第' + m.storyDay + '天压回当前第' + cur + '天');
-                    m.storyDay = cur; if (m.dayTo != null && m.dayTo > cur) m.dayTo = cur; if (m.dayFrom != null && m.dayFrom > cur) m.dayFrom = cur; n++;
-                }
+        for (const m of settings.permanentMemories) {
+            if (m.storyDay != null && m.storyDay > cur) {
+                logTimeFix('一条记忆的天数从第' + m.storyDay + '天压回当前第' + cur + '天');
+                m.storyDay = cur; m.day = cur; if (m.dayTo != null && m.dayTo > cur) m.dayTo = cur; if (m.dayFrom != null && m.dayFrom > cur) m.dayFrom = cur; n++;
             }
         }
     }
-    for (const arr of [settings.memories, settings.longMemories]) {
-        for (const m of arr) {
-            if (m.storyDay != null || !m.storyTime) continue;
-            const hit = settings.timeline.find(e => e.day != null && e.time === m.storyTime);
-            if (hit) { m.storyDay = hit.day; logTimeFix('按剧情时间「' + m.storyTime + '」给一条记忆补上第' + hit.day + '天'); n++; }
-        }
+    for (const m of settings.permanentMemories) {
+        if (m.storyDay != null || !m.storyTime) continue;
+        const hit = settings.timeline.find(e => e.day != null && e.time === m.storyTime);
+        if (hit) { m.storyDay = hit.day; m.day = hit.day; logTimeFix('按剧情时间「' + m.storyTime + '」给一条记忆补上第' + hit.day + '天'); n++; }
     }
     return n;
 }
@@ -2229,7 +2274,7 @@ async function runConsistencyCheck() {
             ? settings.timeline.map(e => '第' + (e.day != null ? e.day : '?') + '天' + (e.time ? ' ' + e.time : '') + (e.location ? ' ' + e.location : '') + (e.event ? '：' + e.event : '')).join('\n')
             : '（暂无时间线）';
         const worldLines = settings.worldState.length ? worldStateLines(worldStateByCat()) : '（暂无世界状态）';
-        const memLines = [...settings.longMemories, ...settings.memories]
+        const memLines = settings.permanentMemories
             .map(m => (m.storyTime ? m.storyTime + '：' : '') + m.text)
             .slice(-30).join('\n\n') || '（暂无记忆）';
         const systemPrompt = [
@@ -2278,13 +2323,9 @@ function mergeEntries(arr) {
     return arr.map((m, i) => `(${i + 1}) ${m.text}`).join('\n\n');
 }
 
-// 按 id 在三档记忆里查找某条记忆（用于编辑/保存）
+// 在永久记忆档里按 id 查找某条记忆（用于编辑/保存）
 function findMemory(id) {
-    for (const arr of [settings.memories, settings.longMemories]) {
-        const m = arr.find(x => x.id === id);
-        if (m) return m;
-    }
-    return null;
+    return (Array.isArray(settings.permanentMemories) ? settings.permanentMemories : []).find(x => x.id === id) || null;
 }
 
 // 记忆覆盖的天数范围 [起, 止]：短期记忆是单个时刻（起=止），长期记忆是合并来的区间
@@ -2300,25 +2341,8 @@ function memDayLabel(m) {
     return (f != null && t != null && f !== t) ? '第' + f + '–' + t + '天' : '第' + (t != null ? t : f) + '天';
 }
 
-// 记忆晋级：短期满 10 → 合并入长期并清空短期（长期不再自动晋级，满 10 时提醒归档到世界书）
-// 返回本次是否触发了晋级，供总结弹窗提示
+// 记忆晋级：已废弃（板块B 推倒短期/长期两档）——永久记忆只叠加、不合并、不清空，永远返回未晋级。
 function promoteMemories() {
-    let toLong = false;
-    if (settings.memories.length >= TIER_LIMIT) {
-        // 合并后的条目沿用「最新一条」的剧情时间与时间轴，保持时间线可读
-        const last = settings.memories[settings.memories.length - 1];
-        const lastStoryTime = last.storyTime || settings.storyTime || '';
-        const imp = settings.memories.some(m => m.importance === 'S') ? 'S' : (settings.memories.some(m => m.importance === 'A') ? 'A' : 'B');
-        // 合并条目：只有当这一批短期记忆全部挂靠同一个角色时才带上该关联，混合多角色则留空（归「剧情整体」）
-        const refs = [...new Set(settings.memories.map(m => m.entityRef || '').filter(Boolean))];
-        const entityRef = refs.length === 1 ? refs[0] : '';
-        const longId = uid();
-        const sources = settings.memories.slice();
-        settings.longMemories.push({ id: longId, time: Date.now(), storyTime: lastStoryTime, storyDay: last.storyDay, dayFrom: memDayRange(settings.memories[0])[0], dayTo: memDayRange(last)[1], storyPeriod: last.storyPeriod, storyLocation: last.storyLocation, importance: imp, entityRef: entityRef, text: mergeEntries(settings.memories) });
-        settings.memories = [];
-        saveSettings();
-        return { toLong: true, longId, sources };
-    }
     return { toLong: false };
 }
 
@@ -2435,7 +2459,7 @@ function reconcileWithChat() {
             }
         }
     };
-    dropStale(settings.memories);
+    dropStale(settings.permanentMemories);
     dropStale(settings.timeline);
     // 结构化状态来源失效：人物实体 / 关系线历史条目（P1）只标「待核对」不删除，
     // 避免重roll/删除一条消息连带抹掉其它轮次合并进同一实体的字段或整条关系线的 append-only 历史。
@@ -2717,16 +2741,29 @@ async function summarizeLastRound() {
                 else registerEntities(extractPresentChars(result), sigBefore, lastIdx, srcSig);
             }
             // 记忆正文去掉【时间轴】【世界状态】【关系变化】【人物档案】【剧情线】行（结构化数据已单独存，正文保持干净）
-            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').trim();
+            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').trim();
             // 只追加，绝不覆盖或删除已有记忆
             const newMemId = uid();
             settings.summaryVersion = (settings.summaryVersion || 0) + 1; // 摘要版本 +1，随记录存，便于追溯
             const meta = summaryMeta(sel, result, 'memory_summary'); // 来源键/内容签名/模型/token 元数据（summary_structure）
-            settings.memories.push({ id: newMemId, time: Date.now(), src: sigBefore, srcIdx: lastIdx, srcSig, storyTime: newStoryTime, storyDay: settings.storyDay, storyPeriod: settings.storyPeriod, storyLocation: settings.storyLocation, importance: extractImportance(result), entityRef: inferMemoryEntity(memoryText), text: memoryText, sourceMessageKeys: meta.sourceMessageKeys, sourceSignature: meta.sourceSignature, summaryVersion: settings.summaryVersion, modelId: meta.modelId, inputTokenCount: meta.inputTokenCount, outputTokenCount: meta.outputTokenCount, status: 'committed', characterId: currentCharKey(), chatId: currentChatId(), createdAt: Date.now() });
+            const importance = extractImportance(result);
+            settings.permanentMemories.push({
+                id: newMemId, time: Date.now(), src: sigBefore, srcIdx: lastIdx, srcSig,
+                storyTime: newStoryTime, storyDay: settings.storyDay, storyPeriod: settings.storyPeriod, storyLocation: settings.storyLocation,
+                importance, entityRef: inferMemoryEntity(memoryText), text: memoryText,
+                // 板块B 新字段：地点/事件/衣着/物品(使用与否)/重大事件/纪念日/权重
+                day: settings.storyDay, period: settings.storyPeriod, location: settings.storyLocation, event: memoryText,
+                clothing: extractClothing(result), items: extractItems(result),
+                isMajorEvent: importance === 'S', anniversary: extractAnniversary(result), tier: 'permanent',
+                sourceMessageKeys: meta.sourceMessageKeys, sourceSignature: meta.sourceSignature,
+                summaryVersion: settings.summaryVersion, modelId: meta.modelId,
+                inputTokenCount: meta.inputTokenCount, outputTokenCount: meta.outputTokenCount,
+                status: 'committed', characterId: currentCharKey(), chatId: currentChatId(), createdAt: Date.now(),
+            });
             if (jump && settings.pendingJump) settings.pendingJump.memIds.push(newMemId);
             // T002：游标提交移到「数据确认落盘之后」（见下方 commitSummary 两段式提交），
             // 避免保存失败却已把本批消息标记为已完成。
-            const promoted = promoteMemories();
+            promoteMemories(); // 板块B 已废弃：永久记忆只叠加不合并
             if (settings.autoFixTime) repairTimeData();
             // T002：两段式提交——先落盘数据（游标保持旧值），确认成功后才推进游标并二次落盘；
             // 任何一段失败都不把本批消息标记为已完成（游标不推进），下次重试靠 hasMemoryForSource 幂等跳过重复写入。
@@ -2745,21 +2782,10 @@ async function summarizeLastRound() {
             renderTimeAxis();
             renderPeople();
 
-            // 弹窗提示：总结成功 + 是否触发晋级
-            let msg = '本轮记忆总结成功';
-            const parts = [];
-            if (promoted.toLong) parts.push('短期已满十轮，自动放入长期记忆');
-            if (parts.length) msg += '；' + parts.join('；');
+            // 弹窗提示：总结成功（板块B 已无晋级概念）
+            const msg = '本轮记忆总结成功';
             if (commit.committed) toastr.success(msg);
             else toastr.warning(msg + (commit.phase === 'data_save_failed' ? '（但保存失败，稍后会自动重试，不会重复写入）' : '（但游标提交失败，刷新后可能重新总结本轮，已写入的记忆不会重复）'));
-            if (promoted.toLong) compressLongMemory(promoted.longId, promoted.sources, keyBefore, stBefore);
-
-            // 长期记忆满 10 条：提醒归档到世界书（只提醒一次，归档后重置）
-            if (settings.longMemories.length >= TIER_LIMIT && !settings.worldReminderShown) {
-                settings.worldReminderShown = true;
-                saveSettings();
-                toastr.warning('长期记忆已满 ' + TIER_LIMIT + ' 条，建议点「注入世界书」归档并清空长期记忆，避免正文越塞越长', undefined, { timeOut: 8000 });
-            }
             updateInjectHint();
         } else {
             // 模型偶发返回空内容：明确提示，不推进水位线（不跳过），下轮会重试这一段
@@ -2792,7 +2818,7 @@ async function summarizeLastRound() {
 // ---------------- 手动楼层区间总结 ----------------
 // 把一段历史楼层（第 startFloor 楼 ~ 第 endFloor 楼，1 起算）手动总结成记忆，注入记忆面板。
 // 不推进自动总结游标（lastSummaryIndex）、不改当前剧情时间锚点（settings.storyTime/storyDay），
-// 只往 settings.memories 追加条目；短期满 TIER_LIMIT 条依旧走 promoteMemories 合并入长期。
+// 只往 settings.permanentMemories 追加条目（永久记忆只叠加，不合并不清空）。
 // mode: 'per-round' = 每轮一条（用户+角色一轮一组，逐条总结）；'whole' = 整段一条（整段合成一条）。
 
 // 把选中的索引化消息按「一轮 = 一条用户消息 + 其后连续角色回复」切组；首条若是角色消息单独成组。
@@ -2866,17 +2892,22 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             const newStoryTime = extractStoryTime(result) || settings.storyTime;
             const axis = extractTimeAxis(result);
             // 结构化行已单独存（此处只把正文存进记忆，保持正文干净）
-            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').trim();
+            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').trim();
             if (!memoryText) continue;
             settings.summaryVersion = (settings.summaryVersion || 0) + 1;
             const meta = summaryMeta(g, result, 'memory_summary');
-            settings.memories.push({
+            const importance = extractImportance(result);
+            const memDay = (axis && axis.day != null) ? axis.day : settings.storyDay;
+            const memLoc = (axis && axis.location) || '';
+            const memPeriod = (axis && axis.period) || '';
+            settings.permanentMemories.push({
                 id: uid(), time: Date.now(), src: sigBefore, srcIdx: lastIdx, srcSig,
-                storyTime: newStoryTime,
-                storyDay: (axis && axis.day != null) ? axis.day : settings.storyDay,
-                storyPeriod: (axis && axis.period) || '', storyLocation: (axis && axis.location) || '',
-                importance: extractImportance(result), entityRef: inferMemoryEntity(memoryText),
-                text: memoryText, sourceMessageKeys: meta.sourceMessageKeys, sourceSignature: meta.sourceSignature,
+                storyTime: newStoryTime, storyDay: memDay, storyPeriod: memPeriod, storyLocation: memLoc,
+                importance, entityRef: inferMemoryEntity(memoryText), text: memoryText,
+                day: memDay, period: memPeriod, location: memLoc, event: memoryText,
+                clothing: extractClothing(result), items: extractItems(result),
+                isMajorEvent: importance === 'S', anniversary: extractAnniversary(result), tier: 'permanent',
+                sourceMessageKeys: meta.sourceMessageKeys, sourceSignature: meta.sourceSignature,
                 summaryVersion: settings.summaryVersion, modelId: meta.modelId,
                 inputTokenCount: meta.inputTokenCount, outputTokenCount: meta.outputTokenCount,
                 status: 'committed', characterId: currentCharKey(), chatId: currentChatId(), createdAt: Date.now(),
@@ -2884,15 +2915,12 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             added++;
         }
         saveSettings();
-        const promoted = promoteMemories();
+        promoteMemories(); // 板块B 已废弃：永久记忆只叠加不合并
         updatePromptInjection();
         renderMemories();
         renderTimeAxis();
         if (added) {
-            let msg = '已把 ' + added + ' 条记忆注入记忆面板';
-            if (promoted.toLong) msg += '；短期已满十轮，已自动合并入长期记忆';
-            toastr.success(msg);
-            if (promoted.toLong) compressLongMemory(promoted.longId, promoted.sources, keyBefore, stBefore);
+            toastr.success('已把 ' + added + ' 条记忆注入记忆面板');
         } else {
             toastr.info('本次没有新增记忆');
         }
@@ -3266,32 +3294,21 @@ function renderCompressResult() {
 // S 级记忆排最前并加醒目标记，A 级次之，B/未评级正常排后；让「不能忘」的内容始终压在最前面
 function buildMemoryBlock() {
     const rank = v => (v === 'S' ? 0 : v === 'A' ? 1 : 2);
-    const fmt = (m, isLong) => {
-        const t = isLong ? stripMemoryNoise(m.text) : m.text;
-        return m.importance === 'S' ? '⚠ 绝对不能忘：' + t : t;
-    };
-    // 字数预算：S > A > 短期 B(新→旧) > 长期 B(新→旧) 依次占用，放不下的较早记忆不注入（仍可通过语义召回找回）
-    const cands = [
-        ...settings.longMemories.map((m, i) => ({ m, isLong: true, i, text: fmt(m, true) })),
-        ...settings.memories.map((m, i) => ({ m, isLong: false, i, text: fmt(m, false) })),
-    ];
-    const prio = c => rank(c.m.importance) * 2 + (c.isLong ? 1 : 0);
-    const order = [...cands].sort((a, b) => prio(a) - prio(b) || b.m.time - a.m.time);
-    const keep = new Set();
+    const fmt = m => (m.importance === 'S' ? '⚠ 绝对不能忘：' + m.text : m.text);
+    const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
+    // 字数预算：S > A > B(新→旧) 依次占用，放不下的较早记忆不注入（仍可通过语义召回/世界书按需找回）
+    const cands = mems.map(m => ({ m, text: fmt(m) }));
+    const order = [...cands].sort((a, b) => rank(a.m.importance) - rank(b.m.importance) || (b.m.time || 0) - (a.m.time || 0));
+    const keep = [];
     let used = 0;
     for (const c of order) {
-        if (used + c.text.length > MEMORY_INJECT_MAX && keep.size) continue;
-        keep.add(c);
+        if (used + c.text.length > MEMORY_INJECT_MAX && keep.length) continue;
+        keep.push(c);
         used += c.text.length;
     }
-    const join = isLong => cands.filter(c => c.isLong === isLong && keep.has(c))
-        .sort((a, b) => rank(a.m.importance) - rank(b.m.importance) || a.i - b.i).map(c => c.text).join('\n\n');
-    const parts = [];
-    const longTxt = join(true);
-    const shortTxt = join(false);
-    if (longTxt) parts.push('【长期记忆】\n' + longTxt);
-    if (shortTxt) parts.push('【短期记忆】\n' + shortTxt);
-    const dropped = cands.length - keep.size;
+    keep.sort((a, b) => rank(a.m.importance) - rank(b.m.importance) || (a.m.time || 0) - (b.m.time || 0));
+    const parts = keep.map(c => c.text);
+    const dropped = cands.length - keep.length;
     if (dropped > 0) parts.push('（另有 ' + dropped + ' 条较早的记忆因篇幅限制未注入）');
     return parts.join('\n\n');
 }
@@ -3549,8 +3566,8 @@ async function injectToWorldBook() {
             toastr.warning('请先在上方选择一个世界书');
             return;
         }
-        if (!settings.longMemories.length) {
-            toastr.warning('当前还没有长期记忆，先积累一些记忆再归档');
+        if (!settings.permanentMemories.length) {
+            toastr.warning('当前还没有永久记忆，先积累一些记忆再归档');
             return;
         }
         const data = await loadWorldInfo(worldName);
@@ -3570,7 +3587,7 @@ async function injectToWorldBook() {
         }
         const charFile = currentCharFileName();
         let written = 0;
-        for (const m of settings.longMemories) {
+        for (const m of settings.permanentMemories) {
             if (!m || !m.text) continue;
             const entry = createWorldInfoEntry(worldName, data);
             if (!entry) continue;
@@ -3593,15 +3610,14 @@ async function injectToWorldBook() {
         }
         await saveWorldInfo(worldName, data, true);
         settings.archivedWorldBook = worldName; // 记录归档目标，用于「未激活」常驻黄条提醒
-        settings.longMemories = [];              // 归档后清空长期记忆（正文注入保持有界）
-        settings.worldReminderShown = false;
+        // 板块B：永久记忆归档后不清空（永久=只叠加、不删除），世界书是它的外部副本，供酒馆关键词/向量按需召回
         saveSettings();
         updatePromptInjection();
         renderMemories();
         if (isWorldBookActive(worldName)) {
-            toastr.success('已归档 ' + written + ' 条长期记忆到世界书「' + worldName + '」并清空长期记忆（按关键词召回原文）');
+            toastr.success('已归档 ' + written + ' 条永久记忆到世界书「' + worldName + '」（原文保留在记忆面板，世界书为外部副本）');
         } else {
-            toastr.warning('已归档 ' + written + ' 条长期记忆到世界书「' + worldName + '」，但这本世界书还没激活，模型暂时读不到。请到酒馆世界书界面把它设为全局世界书，或绑定到此角色。');
+            toastr.warning('已归档 ' + written + ' 条永久记忆到世界书「' + worldName + '」，但这本世界书还没激活，模型暂时读不到。请到酒馆世界书界面把它设为全局世界书，或绑定到此角色。');
         }
     } catch (e) {
         console.error('[Serendipity] 注入世界书失败：', e);
@@ -3637,13 +3653,12 @@ function renderWorldSelect() {
     $('#st-serendipity .st-sd__world-search').attr('title', query ? ('匹配 ' + filterWorldNames(names, query).length + ' / ' + names.length + ' 本') : ('共 ' + names.length + ' 本世界书'));
 }
 
-// 长期记忆满 10 时高亮「注入世界书」按钮，提醒用户归档
+// 板块B：永久记忆归档不再有「满 10 条」门槛，按钮保持常态、不再高亮
 function updateInjectHint() {
     const btn = $('#st-serendipity .st-sd__inject-world');
     if (!btn.length) return;
-    const full = settings.longMemories.length >= TIER_LIMIT;
-    btn.toggleClass('st-sd__inject-world--hint', full);
-    btn.attr('title', full ? '长期记忆已满，建议归档到世界书' : '把长期记忆归档到世界书');
+    btn.removeClass('st-sd__inject-world--hint');
+    btn.attr('title', '把永久记忆归档到世界书（外部副本，面板原文保留）');
 }
 
 // 世界书未激活的常驻黄条：归档过后若那本世界书一直没被激活，就一直在面板上提醒
@@ -3652,7 +3667,7 @@ function renderWorldAlert() {
     if (!el.length) return;
     const name = settings.archivedWorldBook || '';
     if (name && !isWorldBookActive(name)) {
-        el.text('世界书「' + name + '」里已归档了长期记忆，但它尚未激活，模型读不到。请到酒馆「世界书」界面把它设为全局世界书，或绑定到当前角色。');
+        el.text('世界书「' + name + '」里已归档了永久记忆，但它尚未激活，模型读不到。请到酒馆「世界书」界面把它设为全局世界书，或绑定到当前角色。');
         el.show();
     } else {
         el.hide();
@@ -3672,6 +3687,23 @@ function memoryItemHtml(m, deletable, tier) {
         : m.importance === 'A' ? '<span class="st-sd__memory-imp st-sd__memory-imp--a">A·重要</span>' : '';
     const ent = settings.entities.find(e => e.id === m.entityRef);
     const entityBadge = ent ? `<span class="st-sd__memory-ent" title="关联角色">👤${escapeHtml(ent.name)}</span>` : '';
+    // 附加徽标：重大事件★ / 纪念日🎂 / 衣着👗 / 物品🎒（悬浮标题带详情）
+    const extraBadges = [];
+    if (m.isMajorEvent) extraBadges.push('<span class="st-sd__memory-extra" title="重大事件">★重大</span>');
+    if (m.anniversary && (m.anniversary.name || m.anniversary.reason)) {
+        const why = [m.anniversary.name, m.anniversary.reason].filter(Boolean).join('：');
+        extraBadges.push('<span class="st-sd__memory-extra" title="纪念日：' + escapeHtml(why) + '">🎂纪念日</span>');
+    }
+    if (m.clothing) extraBadges.push('<span class="st-sd__memory-extra" title="衣着：' + escapeHtml(m.clothing) + '">👗衣着</span>');
+    if (Array.isArray(m.items) && m.items.length) {
+        const itemTxt = m.items.map(it => {
+            const nm = typeof it === 'string' ? it : (it && it.name);
+            const used = it && typeof it === 'object' && it.used;
+            return (nm ? String(nm).trim() : '') + (nm && used ? '（已使用）' : '');
+        }).filter(Boolean).join('、');
+        if (itemTxt) extraBadges.push('<span class="st-sd__memory-extra" title="物品：' + escapeHtml(itemTxt) + '">🎒物品 ' + m.items.length + '</span>');
+    }
+    const extraHtml = extraBadges.join('');
     const entOptions = '<option value=""' + (!m.entityRef ? ' selected' : '') + '>未关联角色</option>'
         + settings.entities.map(e => `<option value="${e.id}"${m.entityRef === e.id ? ' selected' : ''}>${escapeHtml(e.name + (entityDomain(e) ? '（' + entityDomain(e) + '）' : ''))}</option>`).join('');
 
@@ -3684,6 +3716,7 @@ function memoryItemHtml(m, deletable, tier) {
                     ${timeLabel ? `<span class="st-sd__memory-clock">${timeLabel}</span>` : ''}
                     ${impBadge}
                     ${entityBadge}
+                    ${extraHtml}
                 </div>
                 ${locLabel ? `<div class="st-sd__memory-loc">${locLabel}</div>` : ''}
                 <span class="st-sd__memory-actions">
@@ -3712,6 +3745,7 @@ function memoryItemHtml(m, deletable, tier) {
                 ${timeLabel ? `<span class="st-sd__memory-clock">${timeLabel}</span>` : ''}
                 ${impBadge}
                 ${entityBadge}
+                ${extraHtml}
             </div>
             ${locLabel ? `<div class="st-sd__memory-loc">${locLabel}</div>` : ''}
         </div>
@@ -3773,42 +3807,66 @@ function renderStoryTime() {
         <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
 }
 
-// 摘要状态概览：按楼层统计「已录入 / 未摘要 / 失败 / 未录入」四类
-function computeSummaryStatus() {
-    if (!settings) return { done: 0, pending: 0, failed: 0, unrecorded: 0 };
+// 摘要状态按楼层：每层楼一个 #NNN 胶囊，颜色区分「已录入 / 未摘要 / 失败 / 未录入」四类。
+// 楼层 = 非系统、非空正文的消息（含 #0 开场白）；失败/未录入来自失败事务的 fromKey~toKey 区间覆盖，
+// 只在「尚未总结」的楼层上覆盖，已录入楼层（水位线之前）恒为已录入，避免陈旧失败记录盖住已提交结果。
+function summaryFloorStatuses() {
+    const out = [];
+    if (!Array.isArray(chat)) return out;
     const boundary = summaryBoundaryIndex();
-    let done = 0, pending = 0;
-    if (Array.isArray(chat)) {
-        chat.forEach((m, i) => {
-            if (!m || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) return;
-            if (i >= boundary) pending++; else done++;
-        });
-    }
-    let failed = 0, unrecorded = 0;
     const txs = Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions : [];
+    const failRange = [];
     for (const t of txs) {
         if (!t || t.status !== 'failed_retryable') continue;
-        const n = Math.max(0, Math.floor(Number(t.count) || 0));
-        if (/^空响应/.test(String(t.error || ''))) unrecorded += n;
-        else failed += n;
+        let from = -1, to = -1;
+        for (let i = 0; i < chat.length; i++) {
+            const s = messageSig(chat[i]);
+            if (!s) continue;
+            if (t.fromKey && s === t.fromKey) from = i;
+            if (t.toKey && s === t.toKey) to = i;
+        }
+        if (from < 0 || to < 0) continue;
+        const kind = /^空响应/.test(String(t.error || '')) ? 'unrecorded' : 'failed';
+        failRange.push({ from: Math.min(from, to), to: Math.max(from, to), kind });
     }
-    return { done, pending, failed, unrecorded };
+    const kindAt = (i) => {
+        for (const r of failRange) if (i >= r.from && i <= r.to) return r.kind;
+        return null;
+    };
+    for (let i = 0; i < chat.length; i++) {
+        const m = chat[i];
+        if (!m || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) continue;
+        let status = (i < boundary) ? 'done' : 'pending';
+        const fk = kindAt(i);
+        if (fk && status === 'pending') status = fk;
+        out.push({ index: i, status });
+    }
+    return out;
 }
+
+const SUMMARY_STATUS_LABEL = { done: '已录入', pending: '未摘要', failed: '失败', unrecorded: '未录入' };
 
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
-    const s = computeSummaryStatus();
-    const item = (num, label, cls) => '<div class="st-sd__status-item ' + cls + '"><span class="st-sd__status-num">' + num + '</span><span class="st-sd__status-txt">' + label + '</span></div>';
+    const floors = summaryFloorStatuses();
+    const count = { done: 0, pending: 0, failed: 0, unrecorded: 0 };
+    floors.forEach(f => { count[f.status] = (count[f.status] || 0) + 1; });
+    const legend = (key, label) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + ' ' + count[key] + '</span>';
+    const pill = (f) => {
+        const tag = '#' + String(f.index).padStart(3, '0');
+        return '<span class="st-sd__floor-pill is-' + f.status + '" title="' + tag + ' · ' + SUMMARY_STATUS_LABEL[f.status] + '">' + tag + '</span>';
+    };
     el.html(
         '<div class="st-sd__section-title">摘要状态（按楼层）</div>' +
-        '<div class="st-sd__status-grid">' +
-        item(s.done, '已录入', 'is-done') +
-        item(s.pending, '未摘要', 'is-pending') +
-        item(s.failed, '失败', 'is-fail') +
-        item(s.unrecorded, '未录入', 'is-skip') +
+        '<div class="st-sd__legend-row">' +
+        legend('done', '已录入') +
+        legend('pending', '未摘要') +
+        legend('failed', '失败') +
+        legend('unrecorded', '未录入') +
         '</div>' +
-        '<div class="st-sd__hint">已录入＝已总结并写入记忆；未摘要＝尚未总结；失败／未录入＝最近待重试（会自动补上，属未摘要的一部分）。</div>'
+        '<div class="st-sd__floor-grid">' + floors.map(pill).join('') + '</div>' +
+        '<div class="st-sd__hint">每个 #NNN 代表一层楼（含 #0 开场白）：已录入＝已总结写入记忆；未摘要＝尚未总结；失败＝最近一次总结失败、待重试；未录入＝空响应被跳过，会自动补上。</div>'
     );
 }
 
@@ -3832,24 +3890,14 @@ function renderMemories() {
     if (rangeStart.length && !String(rangeStart.val() || '').trim()) rangeStart.val(1);
     if (rangeEnd.length && !String(rangeEnd.val() || '').trim()) rangeEnd.val(Array.isArray(chat) ? chat.length : '');
 
-    const hasAny = settings.memories.length || settings.longMemories.length;
-    if (!hasAny) {
+    const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
+    if (!mems.length) {
         list.html('<div class="st-sd__empty">暂无记忆，每轮对话结束后会自动总结叠加</div>');
         return;
     }
 
-    let html = '';
-    // 短期记忆置顶、默认展开（最常用）
-    if (settings.memories.length) {
-        html += `<div class="st-sd__tier-title st-sd__tier-title--static">短期记忆（${settings.memories.length}/${TIER_LIMIT}）</div>`;
-        html += [...settings.memories].reverse().map(m => memoryItemHtml(m, true, 'short')).join('');
-    }
-    // 长期记忆：可折叠，默认收起；满 10 条会提醒归档到世界书
-    if (settings.longMemories.length) {
-        html += `<details class="st-sd__tier"><summary class="st-sd__tier-title">长期记忆（${settings.longMemories.length}/${TIER_LIMIT}）</summary>`;
-        html += [...settings.longMemories].reverse().map(m => memoryItemHtml(m, true, 'long')).join('');
-        html += '</details>';
-    }
+    let html = `<div class="st-sd__tier-title st-sd__tier-title--static">永久记忆（${mems.length}）</div>`;
+    html += [...mems].reverse().map(m => memoryItemHtml(m, true, 'permanent')).join('');
     list.html(html);
 }
 
@@ -4225,11 +4273,9 @@ function dayFacts(day) {
         if (bits) facts.push(bits);
     }
     let memCount = 0;
-    for (const arr of [settings.memories, settings.longMemories]) {
-        for (const m of arr) {
-            const [f, t] = memDayRange(m);
-            if (f != null && t != null && day >= f && day <= t) memCount++;
-        }
+    for (const m of settings.permanentMemories) {
+        const [f, t] = memDayRange(m);
+        if (f != null && t != null && day >= f && day <= t) memCount++;
     }
     return { facts, memCount };
 }
@@ -4282,8 +4328,7 @@ function buildRecallItems() {
         return '[' + tier + '] ' + when + m.text;
     };
     const memExtra = (m, tag) => ({ tag, body: m.text, time: m.storyTime || '', location: m.storyLocation || '', dayLabel: memDayLabel(m) });
-    for (const m of settings.memories) if (m && m.text) items.push(recallItem('memory', m.id, memText(m, '短期记忆'), m.importance, m.storyDay, m.entityRef, memExtra(m, '短期记忆')));
-    for (const m of settings.longMemories) if (m && m.text) items.push(recallItem('long', m.id, memText(m, '长期记忆'), m.importance, m.storyDay, m.entityRef, memExtra(m, '长期记忆')));
+    for (const m of settings.permanentMemories) if (m && m.text) items.push(recallItem('memory', m.id, memText(m, '永久记忆'), m.importance, m.storyDay, m.entityRef, memExtra(m, '永久记忆')));
     for (const t of settings.timeline) if (t && t.id) {
         const line = '第' + (t.day != null ? t.day : '?') + '天' + (t.time ? ' ' + t.time : '') + (t.location ? ' ' + t.location : '') + (t.event ? '：' + t.event : '');
         items.push(recallItem('timeline', t.id, '[时间线] ' + line, '', t.day, '', { tag: '时间线', body: t.event || '', time: t.time || '', location: t.location || '' }));
@@ -5210,8 +5255,7 @@ function exportMemories() {
             lines.push('');
         }
     };
-    tier('长期记忆', settings.longMemories);
-    tier('短期记忆', settings.memories);
+    tier('永久记忆', settings.permanentMemories);
 
     // 时间线
     lines.push('========== 时间线 ==========');
@@ -5318,16 +5362,13 @@ function addManualNote() {
     if (!input.length) return;
     const text = input.val().trim();
     if (!text) { toastr.warning('先写点内容再补记'); return; }
-    settings.memories.push({
-        id: uid(),
-        time: Date.now(),
-        storyTime: settings.storyTime || '',
-        storyDay: settings.storyDay,
-        storyPeriod: settings.storyPeriod || '',
-        storyLocation: settings.storyLocation || '',
-        importance: 'S',
-        entityRef: inferMemoryEntity(text),
-        text: text,
+    settings.permanentMemories.push({
+        id: uid(), time: Date.now(),
+        storyTime: settings.storyTime || '', storyDay: settings.storyDay,
+        storyPeriod: settings.storyPeriod || '', storyLocation: settings.storyLocation || '',
+        day: settings.storyDay, period: settings.storyPeriod || '', location: settings.storyLocation || '', event: text,
+        clothing: '', items: [], isMajorEvent: false, anniversary: null,
+        importance: 'S', entityRef: inferMemoryEntity(text), text: text,
     });
     saveSettings();
     updatePromptInjection();
@@ -5769,7 +5810,7 @@ function buildPanel() {
         </div>
         <div class="st-sd__world-alert" style="display:none"></div>
         <div class="st-sd__memory-list"></div>
-        <div class="st-sd__hint">短期满 ${TIER_LIMIT} 条自动合并入长期；长期满 ${TIER_LIMIT} 条会提醒你「注入世界书」归档并清空。记忆会注入正文，防止模型失忆。</div>
+        <div class="st-sd__hint">每轮总结都会叠加成一条永久记忆，永不删除；点「注入世界书」会把永久记忆另存一份到世界书（按关键词/向量召回），面板原文保留。记忆会注入正文，防止模型失忆。</div>
         <div class="st-sd__reset-row">
           <button type="button" class="st-sd__backup-export">导出备份</button>
           <button type="button" class="st-sd__backup-import">导入备份</button>
@@ -5998,7 +6039,7 @@ function buildPanel() {
       <div class="st-sd__modal-overlay st-sd__range-overlay" style="display:none">
         <div class="st-sd__modal">
           <div class="st-sd__modal-title">楼层区间总结<span class="st-sd__modal-range"></span></div>
-          <div class="st-sd__modal-desc">这段对话怎么总结？两种方式都会把结果注入「记忆面板」，短期满 ${TIER_LIMIT} 条仍会自动合并进长期记忆。</div>
+          <div class="st-sd__modal-desc">这段对话怎么总结？两种方式都会把结果注入「记忆面板」，每段叠加成一条永久记忆、永不删除。</div>
           <button type="button" class="st-sd__mode-opt" data-range-mode="per-round">
             <span class="st-sd__mode-opt-title">每轮一条</span>
             <span class="st-sd__mode-opt-sub">适合逐轮补漏、精读</span>
@@ -6457,9 +6498,8 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__memory-del', function () {
         const id = $(this).data('id');
         const tier = $(this).data('tier');
-        if (!confirm('确定删除这条' + (tier === 'long' ? '长期' : '短期') + '记忆吗？删除后无法恢复。')) return;
-        if (tier === 'short') settings.memories = settings.memories.filter(m => m.id !== id);
-        else if (tier === 'long') settings.longMemories = settings.longMemories.filter(m => m.id !== id);
+        if (!confirm('确定删除这条记忆吗？删除后无法恢复。')) return;
+        settings.permanentMemories = settings.permanentMemories.filter(m => m.id !== id);
         saveSettings();
         updatePromptInjection();
         renderMemories();
@@ -6616,8 +6656,7 @@ function bindPanelEvents() {
         if (!ent) return;
         if (!confirm('确定删除人物档案「' + ent.name + '」吗？关联它的记忆会变为「未关联角色」，关系线会保留人物名字。删除后无法恢复。')) return;
         settings.entities = settings.entities.filter(x => x.id !== id);
-        for (const m of settings.memories) if (m.entityRef === id) m.entityRef = '';
-        for (const m of settings.longMemories) if (m.entityRef === id) m.entityRef = '';
+        for (const m of settings.permanentMemories) if (m.entityRef === id) m.entityRef = '';
         for (const l of settings.relationshipLines) {
             if (l.a === '@' + id) l.a = ent.name;
             if (l.b === '@' + id) l.b = ent.name;
@@ -7031,10 +7070,7 @@ function buildDirectorSections() {
         ? '第' + settings.storyDay + '天' + (settings.storyTime ? ' · ' + settings.storyTime : '') + (settings.storyLocation ? ' · ' + settings.storyLocation : '')
         : '';
     if (timeLine) out.storyTime = timeLine;
-    const mems = [
-        ...(settings.longMemories || []).slice(-3).map(m => '（长期）' + m.text),
-        ...(settings.memories || []).slice(-3).map(m => m.text),
-    ].filter(Boolean);
+    const mems = (settings.permanentMemories || []).slice(-3).map(m => m.text).filter(Boolean);
     if (mems.length) out.recentMemory = mems.join('\n');
     const tl = (settings.timeline || []).slice(-10).map(t =>
         '第' + (t.day != null ? t.day : '?') + '天' + (t.location ? ' ' + t.location : '') + '：' + (t.event || '')

@@ -4,8 +4,11 @@
 // 本批消息是否已有对应记忆（src 命中）：用于幂等恢复——上一轮数据已写入但游标未提交时，
 // 重试不再重复写入，只补提交游标。
 export function hasMemoryForSource(settings, sigBefore) {
-    return !!(settings && Array.isArray(settings.memories)
-        && settings.memories.some(m => m && m.src === sigBefore));
+    if (!settings) return false;
+    // 优先永久记忆档；旧档（迁移前）兜底，兼容旧数据
+    const list = Array.isArray(settings.permanentMemories) ? settings.permanentMemories
+        : (Array.isArray(settings.memories) ? settings.memories : []);
+    return list.some(m => m && m.src === sigBefore);
 }
 
 // 两段式提交：① 先落盘数据（游标保持旧值）；② 数据确认落盘后才推进游标并再次落盘。
