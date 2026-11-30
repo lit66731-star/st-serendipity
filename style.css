@@ -1170,79 +1170,56 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 }
 .st-sd__memory-rec { font-size: 11px; letter-spacing: 0.2px; color: var(--sd-text-3) !important; }
 
-/* ============ 屏蔽词（灰玫瑰胶囊） ============ */
-.st-sd__word-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-content: flex-start;
-}
+/* ============ 屏蔽词：细线框里的词，中间一道红色斜线（禁用） ============ */
+.st-sd__word-list { display: flex; flex-wrap: wrap; gap: 10px; align-content: flex-start; padding: 4px 0; }
 .st-sd__word {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    background: var(--sd-accent-bg);
-    border-radius: 999px;
-    padding: 5px 8px 5px 12px;
-    font-size: 12px;
- color: var(--sd-accent-deep) !important;
-}
-.st-sd__word-del {
-    width: 18px;
-    height: 18px;
-    border: none;
+    gap: 10px;
+    height: 34px;
+    padding: 0 8px 0 14px;
+    border: 1px solid var(--sd-text);
+    border-radius: 0;
     background: transparent;
- color: var(--sd-accent-deep) !important;
-    border-radius: 50%;
-    font-size: 13px;
-    line-height: 1;
-    cursor: pointer;
+}
+.st-sd__word-text { position: relative; font: 14px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text) !important; }
+.st-sd__word-text::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 1px; background: var(--sd-danger); transform: rotate(-12deg); }
+.st-sd__word-list.is-off .st-sd__word { border-style: dashed; border-color: var(--sd-border-2); }
+.st-sd__word-list.is-off .st-sd__word-text { color: var(--sd-text-3) !important; }
+.st-sd__word-list.is-off .st-sd__word-text::after { background: var(--sd-border-2); }
+.st-sd__word-del, .st-sd__instr-del {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.15s, color 0.15s;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+    transition: border-color 0.2s;
 }
-.st-sd__word-del:hover { background: var(--sd-danger); color: #FFFFFF !important; }
+.st-sd__word-del svg, .st-sd__instr-del svg { width: 9px; height: 9px; }
+.st-sd__word-del svg path, .st-sd__instr-del svg path { stroke: var(--sd-text-3); stroke-width: 1.2; fill: none; }
+.st-sd__word-del:hover, .st-sd__instr-del:hover { border-color: var(--sd-danger); background: transparent; }
+.st-sd__word-del:hover svg path, .st-sd__instr-del:hover svg path { stroke: var(--sd-danger); }
 
-/* ============ 指令（扁平行） ============ */
-.st-sd__instr-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* ============ 指令：编号清单（等宽编号 + 衬线正文 + 线稿开关 + ×），关掉的整行变淡 ============ */
+.st-sd__instr-list { border-top: 1px solid var(--sd-border); }
 .st-sd__instr {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 2px;
+    gap: 14px;
+    padding: 14px 2px;
     border-bottom: 1px solid var(--sd-border);
-    font-size: 12.5px;
 }
-.st-sd__instr:last-child { border-bottom: none; }
-.st-sd__instr-text {
-    flex: 1;
-    min-width: 0;
-    line-height: 1.7;
-    word-break: break-word;
-    white-space: pre-wrap;
- color: var(--sd-text-2) !important;
-}
-.st-sd__instr-del {
-    width: 22px;
-    height: 22px;
-    border: none;
-    background: transparent;
- color: var(--sd-text-3) !important;
-    border-radius: 50%;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s, color 0.15s;
-}
-.st-sd__instr-del:hover { background: var(--sd-danger-bg); color: var(--sd-danger) !important; }
+.st-sd__instr-no { flex: 0 0 auto; align-self: flex-start; padding-top: 3px; font: 10.5px var(--sd-mono); letter-spacing: 0.1em; color: var(--sd-text-3) !important; }
+.st-sd__instr-text { flex: 1; min-width: 0; font: 14px/1.85 var(--sd-serif); letter-spacing: 0.02em; word-break: break-word; white-space: pre-wrap; color: var(--sd-text) !important; }
+.st-sd__instr.is-off .st-sd__instr-text { color: var(--sd-text-3) !important; }
+.st-sd__instr.is-off .st-sd__instr-no { text-decoration: line-through; }
 
 /* ============ 时间轴：锚点条 + 按天分组的竖向墨线时间轨 ============ */
 .st-sd__axis-current {

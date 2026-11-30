@@ -27,7 +27,7 @@ import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.8.4'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.8.5'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5876,12 +5876,14 @@ function renderBlockedWords() {
     const list = $('#st-serendipity .st-sd__word-list');
     if (!list.length) return;
     const words = blockedWordList();
+    $('#st-serendipity .st-sd__word-count').text(words.length + ' 个 · ' + (censorOn() ? '已启用' : '已关闭'));
+    list.toggleClass('is-off', !censorOn());
     if (!words.length) {
-        list.html('<div class="st-sd__empty">还没有屏蔽词，输入后点击「添加」</div>');
+        list.html('<div class="st-sd__floor-empty">还没有屏蔽词。在上面输入一个词点「添加」。</div>');
         return;
     }
     const items = words.map(w =>
-        `<span class="st-sd__word"><span class="st-sd__word-text">${escapeHtml(w)}</span><button type="button" class="st-sd__word-del" data-word="${escapeHtml(w)}">×</button></span>`
+        `<span class="st-sd__word"><span class="st-sd__word-text">${escapeHtml(w)}</span><button type="button" class="st-sd__word-del" data-word="${escapeHtml(w)}" title="移除" aria-label="移除"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button></span>`
     ).join('');
     list.html(items);
 }
@@ -5890,19 +5892,21 @@ function renderInstructions() {
     const list = $('#st-serendipity .st-sd__instr-list');
     if (!list.length) return;
     const instrs = instructionList();
+    $('#st-serendipity .st-sd__instr-count').text(instrs.length + ' 条 · ' + instrs.filter(x => x.enabled).length + ' 开启');
     if (!instrs.length) {
-        list.html('<div class="st-sd__empty">还没有指令，输入后点击「添加」</div>');
+        list.html('<div class="st-sd__floor-empty">还没有指令。在上面输入一条点「添加」，如「每次回复都用中文」。</div>');
         return;
     }
-    const items = instrs.map(it => {
+    const items = instrs.map((it, i) => {
         const checked = it.enabled ? ' checked' : '';
-        return `<div class="st-sd__instr" data-id="${it.id}">
+        return `<div class="st-sd__instr${it.enabled ? '' : ' is-off'}" data-id="${it.id}">
+            <span class="st-sd__instr-no">${String(i + 1).padStart(2, '0')}</span>
+            <span class="st-sd__instr-text">${escapeHtml(it.text)}</span>
             <label class="st-sd__switch st-sd__instr-switch" title="开启/关闭此指令">
                 <input type="checkbox" class="st-sd__instr-toggle" data-id="${it.id}"${checked}>
                 <span class="st-sd__switch-slider"></span>
             </label>
-            <span class="st-sd__instr-text">${escapeHtml(it.text)}</span>
-            <button type="button" class="st-sd__instr-del" data-id="${it.id}">×</button>
+            <button type="button" class="st-sd__instr-del" data-id="${it.id}" title="删除" aria-label="删除"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9"/></svg></button>
         </div>`;
     }).join('');
     list.html(items);
@@ -6260,25 +6264,27 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="censor" style="display:none">
+        <div class="st-sd__sec"><b>01</b><h3>屏蔽词</h3><i></i><span class="st-sd__word-count"></span></div>
         <div class="st-sd__toolbar">
-          <span class="st-sd__label">屏蔽词</span>
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__censor-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">启用屏蔽（全局，所有角色和聊天共用）</span>
         </div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__word-input" placeholder="输入要屏蔽的词，如「极其」">
           <button type="button" class="st-sd__add-word">添加</button>
         </div>
         <div class="st-sd__word-list"></div>
-        <div class="st-sd__hint">添加后立即删除剧情与状态栏中的该词眼，并注入正文提示，禁止模型再输出这些词。屏蔽词和开关是全局的，所有角色、所有聊天共用，新开聊天不会重置。</div>
+        <div class="st-sd__hint">添加后，剧情和状态栏里已出现的这个词会立刻被删掉，同时提醒模型以后别再写。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="instruct" style="display:none">
+        <div class="st-sd__sec"><b>01</b><h3>指令</h3><i></i><span class="st-sd__instr-count"></span></div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__instr-input" placeholder="输入一条指令，如「每次回复都用中文」">
           <button type="button" class="st-sd__add-instr">添加</button>
         </div>
         <div class="st-sd__instr-list"></div>
-        <div class="st-sd__hint">指令不限制数量，每轮生成都会读取并遵守；可用每条前面的开关单独开启/关闭，删除则彻底移除。指令跟着角色卡走：同一张角色卡的所有聊天共用，新开聊天不会重置。</div>
+        <div class="st-sd__hint">每轮生成都会读取开启的指令，优先级高于剧情和角色设定。指令跟着角色卡走：同一张角色卡的所有聊天共用。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="time" style="display:none">
@@ -6499,6 +6505,7 @@ function bindPanelEvents() {
         saveSettings();
         updatePromptInjection();
         if (this.checked) applyCensorAll(); else syncCensorObserver();
+        renderBlockedWords(); // 计数和「已关闭」淡化样式跟着变
     });
 
     // 关闭
@@ -6925,6 +6932,7 @@ function bindPanelEvents() {
             it.enabled = this.checked;
             saveSettings();
             updatePromptInjection();
+            renderInstructions(); // 计数和关掉后的淡化样式跟着变
         }
     });
 
