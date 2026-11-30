@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.5.4'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.5.5'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -2958,15 +2958,15 @@ function buildCompressTranscript(items, chunkMax, chunkMaxTokens) {
     return chunks;
 }
 
-// 调一次总结模型：把一段文本压成剧情摘要（输入可能是原始对话，也可能是若干段已压缩的摘要）
+// 调一次总结模型：把一段文本详细总结成剧情摘要（输入可能是原始对话，也可能是若干段已总结的摘要）
 async function compressChunk(text) {
     const systemPrompt = [
-        '你是剧情压缩助手。请把下面已经发生过的故事内容（可能是原始对话，也可能是若干段已压缩的摘要），压缩成一段连贯、精炼的剧情摘要。',
+        '你是剧情记录助手。请把下面已经发生过的故事内容（可能是原始对话，也可能是若干段已总结的摘要），详细总结成一段连贯、完整的剧情摘要，越详细越好。',
         '要求：',
         '1. 只输出摘要正文本身，不要任何解释、客套、序号或标记。',
-        '2. 保留关键事件、人物关系变化、重要约定/伏笔、当前人物与世界状态。',
-        '3. 压缩掉寒暄、日常琐事、重复内容。',
-        '4. 用中文、第三人称叙述，按时间先后顺序；若输入本身是摘要，请合并成一段完整、不重复、时间线连贯的摘要。',
+        '2. 尽量详细完整：保留关键事件、对话要点、人物动作与情绪、关系变化、约定/承诺、伏笔、物品/地点/衣着等细节，不要省略重要信息。',
+        '3. 只压缩掉寒暄、日常琐事、明显重复的内容（其余有剧情意义的信息都保留）。',
+        '4. 用中文、第三人称叙述，按时间先后顺序；若输入本身是摘要，请合并成一段完整、不重复、时间线连贯的详细摘要。',
     ].join('\n');
     const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
     const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
