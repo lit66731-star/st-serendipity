@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.4.10'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.4.11'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -2587,12 +2587,12 @@ async function summarizeLastRound() {
     if (!Array.isArray(chat) || chat.length < 2) return;
     if (!taskConfigured('memory_summary')) return; // 未配置记忆总结模型：跳过本次总结，不回退聊天 API
 
-    // 取「上次总结以来」的新消息窗口：每 N 轮才总结时，把中间跳过的几轮一并带上，避免漏剧情
+    // 取「上次总结以来」的下一轮（用户+角色一组，开场白并进第一轮）：逐楼总结，一轮一条记忆
     const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
     if (indexed.length < 2) return;
     const start = summaryBoundaryIndex();
-    let sel = indexed.filter(x => x.i >= start);
-    if (sel.length < 2) {
+    let rest = indexed.filter(x => x.i >= start);
+    if (rest.length < 2) {
         // 水位线之后没有新对话（重新进入聊天、其他扩展的后台生成等也会触发生成结束事件）：不重复总结
         if (start <= chat.length - 1) return;
         // 水位线越界（消息被删除/回滚等）：退化为最近一轮，避免从此再也不总结
@@ -2602,8 +2602,11 @@ async function summarizeLastRound() {
         let userIdx = -1;
         for (let i = lastCharIdx - 1; i >= 0; i--) { if (indexed[i].m.is_user) { userIdx = i; break; } }
         if (userIdx < 0) return;
-        sel = [indexed[userIdx], indexed[lastCharIdx]];
+        rest = [indexed[userIdx], indexed[lastCharIdx]];
     }
+    // 逐楼：只总结下一轮（不把后面所有轮并进同一次），一轮写一条记忆、推进一次游标
+    const sel = groupIntoRounds(rest)[0];
+    if (!sel || sel.length < 2) return;
     const lastMsg = sel[sel.length - 1].m;
     if (lastMsg.is_user) return; // 最后一条是用户消息（尚未回复），跳过
 
@@ -2782,10 +2785,14 @@ async function summarizeLastRound() {
             renderTimeAxis();
             renderPeople();
 
-            // 弹窗提示：总结成功（板块B 已无晋级概念）
+            // 弹窗提示：总结成功（板块B 已无晋级概念）；逐楼总结——还有未总结的轮就接着补
             const msg = '本轮记忆总结成功';
-            if (commit.committed) toastr.success(msg);
-            else toastr.warning(msg + (commit.phase === 'data_save_failed' ? '（但保存失败，稍后会自动重试，不会重复写入）' : '（但游标提交失败，刷新后可能重新总结本轮，已写入的记忆不会重复）'));
+            if (commit.committed) {
+                toastr.success(msg);
+                if (hasUnsummarizedChat()) summaryPending = true; // 继续下一轮，直到全部楼层总结完
+            } else {
+                toastr.warning(msg + (commit.phase === 'data_save_failed' ? '（但保存失败，稍后会自动重试，不会重复写入）' : '（但游标提交失败，刷新后可能重新总结本轮，已写入的记忆不会重复）'));
+            }
             updateInjectHint();
         } else {
             // 模型偶发返回空内容：明确提示，不推进水位线（不跳过），下轮会重试这一段
@@ -2824,18 +2831,21 @@ async function summarizeLastRound() {
 // 把选中的索引化消息按「一轮 = 一条用户消息 + 其后连续角色回复」切组；首条若是角色消息单独成组。
 function groupIntoRounds(indexed) {
     const rounds = [];
+    let opening = [];   // 首个用户消息之前的角色消息（开场白 #0），并进第一轮
     let cur = null;
     for (const it of indexed) {
         if (it.m.is_user) {
             if (cur) rounds.push(cur);
-            cur = [it];
+            cur = opening.concat([it]);
+            opening = [];
         } else if (cur) {
             cur.push(it);
         } else {
-            cur = [it];
+            opening.push(it);
         }
     }
     if (cur) rounds.push(cur);
+    else if (opening.length) rounds.push(opening); // 纯开场白（还没有用户消息）单独成组
     return rounds;
 }
 
@@ -3794,13 +3804,15 @@ function renderStoryTime() {
         <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
 }
 
-// 摘要状态按楼层：每层楼一个 #NNN 胶囊，颜色区分「已录入 / 未摘要 / 失败 / 未录入」四类。
-// 楼层 = 非系统、非空正文的消息（含 #0 开场白）；失败/未录入来自失败事务的 fromKey~toKey 区间覆盖，
-// 只在「尚未总结」的楼层上覆盖，已录入楼层（水位线之前）恒为已录入，避免陈旧失败记录盖住已提交结果。
+// 摘要状态按楼层：一层楼 = 一轮（用户+角色一组，开场白并进第一轮），每轮一个 #NNN 胶囊。
+// 四色区分「已录入 / 未摘要 / 失败 / 未录入」；失败/未录入来自失败事务的 fromKey~toKey 区间覆盖，
+// 只在「尚未总结」的轮上覆盖，已录入轮（水位线之前）恒为已录入，避免陈旧失败记录盖住已提交结果。
 function summaryFloorStatuses() {
     const out = [];
     if (!Array.isArray(chat)) return out;
     const boundary = summaryBoundaryIndex();
+    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    const rounds = groupIntoRounds(indexed);
     const txs = Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions : [];
     const failRange = [];
     for (const t of txs) {
@@ -3816,18 +3828,21 @@ function summaryFloorStatuses() {
         const kind = /^空响应/.test(String(t.error || '')) ? 'unrecorded' : 'failed';
         failRange.push({ from: Math.min(from, to), to: Math.max(from, to), kind });
     }
-    const kindAt = (i) => {
-        for (const r of failRange) if (i >= r.from && i <= r.to) return r.kind;
-        return null;
-    };
-    for (let i = 0; i < chat.length; i++) {
-        const m = chat[i];
-        if (!m || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) continue;
-        let status = (i < boundary) ? 'done' : 'pending';
-        const fk = kindAt(i);
-        if (fk && status === 'pending') status = fk;
-        out.push({ index: i, status });
-    }
+    const mems = Array.isArray(settings.permanentMemories) ? settings.permanentMemories : [];
+    rounds.forEach((g, rIdx) => {
+        const first = g[0].i;
+        const last = g[g.length - 1].i;
+        let status = (last < boundary) ? 'done' : 'pending';
+        if (status === 'pending') {
+            for (const r of failRange) {
+                if (last >= r.from && first <= r.to) { status = r.kind; break; }
+            }
+        }
+        // 该轮摘要：优先精确命中本轮最后一条消息（逐楼总结 srcIdx=轮末下标）；旧整段总结按 srcIdx 落在轮内兜底
+        const mem = mems.find(m => m && m.srcIdx === last)
+            || mems.find(m => m && m.srcIdx != null && m.srcIdx >= first && m.srcIdx <= last);
+        out.push({ index: rIdx, first, last, status, summary: mem ? (mem.text || mem.event || '') : '' });
+    });
     return out;
 }
 
@@ -3842,7 +3857,7 @@ function renderSummaryStatus() {
     const legend = (key, label) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + ' ' + count[key] + '</span>';
     const pill = (f) => {
         const tag = '#' + String(f.index).padStart(3, '0');
-        return '<span class="st-sd__floor-pill is-' + f.status + '" title="' + tag + ' · ' + SUMMARY_STATUS_LABEL[f.status] + '">' + tag + '</span>';
+        return '<button type="button" class="st-sd__floor-pill is-' + f.status + '" data-floor="' + f.index + '" title="' + tag + ' · ' + SUMMARY_STATUS_LABEL[f.status] + '（点击查看摘要）">' + tag + '</button>';
     };
     el.html(
         '<div class="st-sd__section-title">摘要状态（按楼层）</div>' +
@@ -3853,8 +3868,28 @@ function renderSummaryStatus() {
         legend('unrecorded', '未录入') +
         '</div>' +
         '<div class="st-sd__floor-grid">' + floors.map(pill).join('') + '</div>' +
-        '<div class="st-sd__hint">每个 #NNN 代表一层楼（含 #0 开场白）：已录入＝已总结写入记忆；未摘要＝尚未总结；失败＝最近一次总结失败、待重试；未录入＝空响应被跳过，会自动补上。</div>'
+        '<div class="st-sd__hint">一层楼 = 用户+角色一轮（开场白并进第一轮）。点击任意 #NNN 胶囊查看该轮摘要；已录入＝已总结写入记忆，未摘要＝尚未总结，失败＝最近一次总结失败待重试，未录入＝空响应被跳过会自动补上。</div>'
     );
+}
+
+// 点击楼层胶囊：弹小窗查看该轮摘要
+function openFloorModal(floorIndex) {
+    const overlay = $('#st-serendipity .st-sd__floor-overlay');
+    if (!overlay.length) return;
+    const f = summaryFloorStatuses().find(x => x.index === floorIndex);
+    if (!f) return;
+    const tag = '#' + String(f.index).padStart(3, '0');
+    overlay.find('.st-sd__floor-modal-tag').text(tag);
+    overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-' + f.status).text(SUMMARY_STATUS_LABEL[f.status] || f.status);
+    const body = f.summary
+        ? '<pre class="st-sd__floor-summary">' + escapeHtml(f.summary) + '</pre>'
+        : '<div class="st-sd__floor-empty">该楼层还没有摘要（' + (SUMMARY_STATUS_LABEL[f.status] || f.status) + '）。点「立即总结」会自动逐楼补全。</div>';
+    overlay.find('.st-sd__floor-modal-body').html(body);
+    overlay.show();
+}
+function closeFloorModal() {
+    const overlay = $('#st-serendipity .st-sd__floor-overlay');
+    if (overlay.length) overlay.hide();
 }
 
 function renderMemories() {
@@ -5755,6 +5790,7 @@ function buildPanel() {
           <span class="st-sd__label">自动记忆</span>
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__mem-toggle"><span class="st-sd__switch-slider"></span></label>
           <button type="button" class="st-sd__summarize">立即总结</button>
+          <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__export">导出</button>
         </div>
         <div class="st-sd__every-row">
@@ -6020,6 +6056,15 @@ function buildPanel() {
           </div>
         </div>
       </div>
+      <div class="st-sd__modal-overlay st-sd__floor-overlay" style="display:none">
+        <div class="st-sd__modal st-sd__floor-modal">
+          <div class="st-sd__modal-title">楼层摘要<span class="st-sd__floor-modal-tag"></span><span class="st-sd__floor-modal-status"></span></div>
+          <div class="st-sd__floor-modal-body"></div>
+          <div class="st-sd__modal-actions">
+            <button type="button" class="st-sd__modal-cancel">关闭</button>
+          </div>
+        </div>
+      </div>
     </div>`;
     $('body').append(html);
     bindPanelEvents();
@@ -6077,6 +6122,19 @@ function bindPanelEvents() {
         if (!taskConfigured('memory_summary')) { toastr.warning('请先给「记忆总结」任务配好模型（模型页 → API 提供方，不回退聊天 API）'); return; }
         summarizeLastRound();
     });
+    // 读取：读当前页聊天记录，重新分楼层
+    panel.find('.st-sd__read-chat').on('click', () => {
+        if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
+        renderSummaryStatus();
+        const n = summaryFloorStatuses().length;
+        toastr.success('已读取当前聊天，共分 ' + n + ' 楼');
+    });
+    // 点击楼层胶囊查看摘要；弹窗关闭
+    panel.on('click', '.st-sd__floor-pill', function () {
+        openFloorModal(parseInt($(this).data('floor'), 10));
+    });
+    panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
+    panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
     // 模型选择弹窗：点模型即绑定到当前任务
     panel.on('click', '.st-sd__model-item', function () {
         const overlay = $('#st-serendipity .st-sd__model-overlay');
