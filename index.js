@@ -24,9 +24,10 @@ import { oai_settings } from '../../../openai.js';
 import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 import { mountInkFx } from './src/ink-fx.js';
+import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.5'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.8.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3968,16 +3969,6 @@ function sdHash(str) {
     for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
     return h >>> 0;
 }
-// 由种子生成的伪随机序列（同一种子永远同一串）
-function sdRand(seed) {
-    let x = (seed >>> 0) || 1;
-    return () => {
-        x = Math.imul(x ^ (x >>> 15), 2246822507) >>> 0;
-        x = Math.imul(x ^ (x >>> 13), 3266489909) >>> 0;
-        x = (x ^ (x >>> 16)) >>> 0;
-        return x / 4294967296;
-    };
-}
 const SD_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
 // 线稿书架：按容器实际宽度出图（字号不随屏幕缩放），每本书 = 一天的日记；只描边、不填充
@@ -4182,114 +4173,52 @@ function collectMapLocations() {
     return firstSeen.map(name => ({ name, count: by.get(name).length }));
 }
 
-function mapSizeFor(count, maxCount) {
-    if (!maxCount) return '小';
-    const r = count / maxCount;
-    if (r >= 0.6) return '大';
-    if (r >= 0.3) return '中';
-    return '小';
-}
-const MAP_RADIUS = { 大: 28, 中: 20, 小: 14 };
-
-// 布局：已有地点保持原位（归一化坐标 nx/ny），新地点在 640×400 的参照画布上「最佳候选采样」找最空的位置
+// 布局：地点放在「世界坐标」里，已有地点不动，新地点挂在上一个去过的地点旁边 → 大陆一点点长出来。
+// mapLayout=2 是这套布局；旧版本存的平面坐标（nx/ny）直接作废重排一次。
 function rebuildMap() {
+    const { order } = mapVisits();
     const locs = collectMapLocations();
-    const maxCount = locs.reduce((m, l) => Math.max(m, l.count), 0);
-    const CW = 640, CH = 400, pad = 64;
-    const prev = new Map((Array.isArray(settings.map) ? settings.map : []).filter(m => m && m.nx != null && m.ny != null).map(m => [m.name, m]));
-    const placed = [];
-    for (const l of locs) {
-        const size = mapSizeFor(l.count, maxCount);
-        const old = prev.get(l.name);
-        if (old) { placed.push({ id: old.id, name: l.name, size, nx: old.nx, ny: old.ny }); continue; }
-        const rnd = sdRand(sdHash(l.name));
-        let best = null, bestScore = -Infinity;
-        for (let k = 0; k < 48; k++) {
-            const x = pad + rnd() * (CW - pad * 2), y = pad + rnd() * (CH - pad * 2);
-            let score = Infinity;
-            for (const q of placed) {
-                const qx = pad + q.nx * (CW - pad * 2), qy = pad + q.ny * (CH - pad * 2);
-                score = Math.min(score, Math.hypot(x - qx, y - qy) - MAP_RADIUS[q.size] - MAP_RADIUS[size]);
-            }
-            if (!placed.length) score = -Math.hypot(x - CW / 2, y - CH / 2); // 第一个地点尽量居中
-            if (score > bestScore) { bestScore = score; best = { x, y }; }
-        }
-        placed.push({ id: uid(), name: l.name, size, nx: (best.x - pad) / (CW - pad * 2), ny: (best.y - pad) / (CH - pad * 2) });
-    }
-    settings.map = placed;
+    const prev = settings.mapLayout === 2
+        ? new Map((Array.isArray(settings.map) ? settings.map : []).filter(m => m && Number.isFinite(m.wx)).map(m => [m.name, m]))
+        : new Map();
+    settings.map = layoutPlaces(locs, order, prev).map(q => ({ id: q.id || uid(), name: q.name, count: q.count, wx: q.wx, wy: q.wy }));
+    settings.mapLayout = 2;
+    if (!Number.isFinite(settings.mapSeed)) settings.mapSeed = Math.floor(Math.random() * 1e9); // 地形噪声种子：每个聊天一块独有的大陆
 }
+
+let mapView = 'map';      // 'map' 平面地图 | 'globe' 地球
+let globeHandle = null;
 
 function renderMap() {
     const el = $('#st-serendipity .st-sd__map');
     if (!el.length) return;
     const sig = collectMapLocations().map(l => l.name + ':' + l.count).join('|');
-    if (sig !== settings.mapSignature || (Array.isArray(settings.map) && settings.map.some(m => m && m.nx == null))) {
+    if (sig !== settings.mapSignature || settings.mapLayout !== 2 || !Number.isFinite(settings.mapSeed)) {
         rebuildMap();
         settings.mapSignature = sig;
         saveSettings();
     }
-    const locs = Array.isArray(settings.map) ? settings.map : [];
-    el.html(sdSec('01', '行迹地图', locs.length + ' 处') + '<div class="st-sd__map-stage"></div>');
+    if (globeHandle) { globeHandle.destroy(); globeHandle = null; }
+    const places = Array.isArray(settings.map) ? settings.map : [];
+    const views = '<span class="st-sd__map-views">' +
+        '<button type="button" class="st-sd__map-view' + (mapView === 'map' ? ' is-on' : '') + '" data-view="map" title="地图" aria-label="地图"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z"/><path d="M7 3v12M13 5v12"/></svg></button>' +
+        '<button type="button" class="st-sd__map-view' + (mapView === 'globe' ? ' is-on' : '') + '" data-view="globe" title="地球" aria-label="地球"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16M3.5 6h13M3.5 14h13"/></svg></button></span>';
+    el.html('<div class="st-sd__sec"><b>01</b><h3>' + (mapView === 'globe' ? '行迹地球' : '行迹地图') + '</h3><i></i>' + views + '</div><div class="st-sd__map-stage"></div>');
     const stage = el.find('.st-sd__map-stage');
-    if (!locs.length) {
-        stage.html('<div class="st-sd__floor-empty">还没有地点。剧情里出现地点后，地图会自动生成。</div>');
+    if (!places.length) {
+        stage.html('<div class="st-sd__floor-empty">还没有地点。剧情里出现地点后，第一块陆地会从这里长出来。</div>');
         return;
     }
-    const { by, order, here } = mapVisits();
+    const { order, here } = mapVisits();
     const W = Math.max(300, Math.round(stage[0].clientWidth || el[0].clientWidth || 640));
-    const H = Math.max(260, Math.min(520, Math.round(W * (W < 520 ? 0.95 : 0.56)))); // 窄屏竖一点，地点不挤
-    const sc = Math.min(1, W / 640);
-    const pad = Math.round(16 + 48 * sc);
-    const pos = new Map(locs.map(l => [l.name, { x: pad + l.nx * (W - pad * 2), y: pad + l.ny * (H - pad * 2) - 6, r: MAP_RADIUS[l.size] * (0.62 + 0.38 * sc) }]));
-    const p = [];
-    // 点阵底纹 + 外框 + 坐标刻度
-    const step = 22;
-    for (let x = step; x < W; x += step) for (let y = step; y < H; y += step) p.push('<circle class="dot" cx="' + x + '" cy="' + y + '" r=".6"/>');
-    p.push('<rect class="soft" x=".5" y=".5" width="' + (W - 1) + '" height="' + (H - 1) + '"/>');
-    for (let x = step * 4, k = 0; x < W - 70; x += step * 4, k++) p.push('<text class="st-sd__map-tick" x="' + x + '" y="12" text-anchor="middle">' + String.fromCharCode(65 + k) + '</text>');
-    for (let y = step * 4, k = 1; y < H - 10; y += step * 4, k++) p.push('<text class="st-sd__map-tick" x="6" y="' + (y + 3) + '">' + k + '</text>');
-    // 行迹：按时间轴先后连虚线（相邻重复去掉）
-    const names = order.filter((n, i) => i === 0 || n !== order[i - 1]).filter(n => pos.has(n));
-    const seg = new Set();
-    for (let i = 1; i < names.length; i++) seg.add(names[i - 1] + '\u0000' + names[i]);
-    const drawn = new Set();
-    for (let i = 1; i < names.length; i++) {
-        const key = names[i - 1] + '\u0000' + names[i];
-        if (drawn.has(key)) continue; // 同方向重复走过只画一次
-        drawn.add(key);
-        const a = pos.get(names[i - 1]), b = pos.get(names[i]);
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-        const ua = (a.r + 7) / d, ub = (b.r + 7) / d;
-        if (!d || ua + ub >= 1) continue; // 两圈挨得太近，不画
-        // 来回都走过：两条线各往自己右手边错开 3px，箭头不再叠成「×」
-        const both = seg.has(names[i] + '\u0000' + names[i - 1]);
-        const ox = both ? (-dy / d) * 3 : 0, oy = both ? (dx / d) * 3 : 0;
-        const x1 = a.x + dx * ua + ox, y1 = a.y + dy * ua + oy, x2 = b.x - dx * ub + ox, y2 = b.y - dy * ub + oy;
-        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ang = Math.atan2(dy, dx) * 180 / Math.PI;
-        p.push('<path class="route" d="M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'L' + x2.toFixed(1) + ' ' + y2.toFixed(1) + '"/>' +
-            '<path class="route-arrow" d="M-3.5 -3L1 0L-3.5 3" transform="translate(' + mx.toFixed(1) + ' ' + my.toFixed(1) + ') rotate(' + ang.toFixed(1) + ')"/>');
+    const lite = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || W < 700;
+    if (mapView === 'globe') {
+        const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        globeHandle = mountGlobe(stage[0], { places, here, seed: settings.mapSeed, reduce, lite });
+        return;
     }
-    // 地点：主圈 + 外淡圈 + 圆心；当前所在多一道虚线圈 + HERE
-    for (const l of locs) {
-        const q = pos.get(l.name);
-        const n = by.has(l.name) ? by.get(l.name).length : 0;
-        const isHere = l.name === here;
-        p.push('<g class="st-sd__map-loc' + (isHere ? ' is-here' : '') + '" data-place="' + escapeHtml(l.name) + '" role="button" tabindex="0">' +
-            '<circle class="hit" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 10) + '"/>' +
-            '<circle class="soft" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 5) + '"/>' +
-            '<circle class="ring" cx="' + q.x + '" cy="' + q.y + '" r="' + q.r + '"/>' +
-            '<circle cx="' + q.x + '" cy="' + q.y + '" r="1.6"/>' +
-            (isHere ? '<circle class="here" cx="' + q.x + '" cy="' + q.y + '" r="' + (q.r + 11) + '"/><text class="st-sd__map-tick" x="' + (q.x + q.r + 14) + '" y="' + (q.y - q.r - 6) + '">HERE</text>' : '') +
-            '<text class="st-sd__map-label" x="' + q.x + '" y="' + (q.y + q.r + 18) + '" text-anchor="middle">' + escapeHtml(l.name) + '</text>' +
-            '<text class="st-sd__map-tick" x="' + q.x + '" y="' + (q.y + q.r + 30) + '" text-anchor="middle">×' + n + '</text></g>');
-    }
-    // 指北针 + 比例尺
-    const cx = W - 34, cy = 38;
-    p.push('<g class="st-sd__map-deco"><circle cx="' + cx + '" cy="' + cy + '" r="15"/><path class="soft" d="M' + cx + ' ' + (cy - 21) + 'V' + (cy + 21) + 'M' + (cx - 21) + ' ' + cy + 'H' + (cx + 21) + '"/>' +
-        '<path d="M' + cx + ' ' + (cy - 13) + 'l4 13-4 13-4-13z"/><text class="st-sd__map-tick" x="' + cx + '" y="' + (cy - 24) + '" text-anchor="middle">N</text></g>');
-    p.push('<g class="st-sd__map-deco"><path d="M16 ' + (H - 16) + 'h60M16 ' + (H - 20) + 'v8M46 ' + (H - 18) + 'v4M76 ' + (H - 20) + 'v8"/>' +
-        '<text class="st-sd__map-tick" x="16" y="' + (H - 26) + '">0 · 5 · 10 里</text></g>');
-    stage.html('<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" class="st-sd__map-svg" xmlns="http://www.w3.org/2000/svg">' + p.join('') + '</svg>');
+    const H = Math.max(280, Math.min(560, Math.round(W * (W < 520 ? 1.05 : 0.58))));
+    stage.html(mapSvg({ W, H, places, routeNames: order, here, seed: settings.mapSeed }));
 }
 
 // 点地点：弹窗列出到访记录（第几天 / 时间 / 发生了什么）
@@ -6300,7 +6229,6 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="map" style="display:none">
         <div class="st-sd__map"></div>
-        <div class="st-sd__hint">地图随剧情自动生成：从时间轴收集出现过的地点，去得越多圈越大；虚线是剧情里的行走先后，虚线外圈 + HERE 是当前所在。老地点位置固定，新地点自动找空处放。点地点看到访记录。</div>
       </div>
 
       <div class="st-sd__pane" data-pane="storyline" style="display:none">
@@ -6558,6 +6486,12 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__diary-overlay .st-sd__modal-cancel', closeDiaryModal);
     // 地图：点地点看到访记录（用 attr 取名字，避免 jQuery 把纯数字地名转成数字）
     panel.on('click', '.st-sd__map-loc', function () { openPlaceModal(String($(this).attr('data-place') || '')); });
+    panel.on('click', '.st-sd__map-view', function () {
+        const v = String($(this).attr('data-view'));
+        if (v === mapView) return;
+        mapView = v === 'globe' ? 'globe' : 'map';
+        renderMap();
+    });
     panel.on('click', '.st-sd__place-overlay .st-sd__modal-cancel', closePlaceModal);
     panel.on('click', '.st-sd__place-overlay', function (e) { if (e.target === this) closePlaceModal(); });
     panel.on('click', '.st-sd__diary-overlay', function (e) { if (e.target === this) closeDiaryModal(); });

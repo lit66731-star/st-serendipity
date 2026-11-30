@@ -1867,18 +1867,71 @@ details.st-sd__tier[open] > summary.st-sd__tier-title::before { transform: rotat
 .st-sd__diary-book:hover rect { stroke-width: 1.6; }
 .st-sd__diary-ornament path, .st-sd__diary-ornament rect { stroke: var(--sd-text-2); }
 
-.st-sd__map-svg .dot { stroke: none; fill: var(--sd-border-2); }
+/* 行迹地图：海岸线实墨、等高线淡墨、近海波纹虚线；地名白描边防压线；当前所在脉冲圈 */
+.st-sd__map-svg .frame { stroke: var(--sd-border); }
+.st-sd__map-svg .grid { stroke: var(--sd-border-2); }
+.st-sd__map-svg .ripple { stroke: var(--sd-border-2); stroke-dasharray: 2 4; }
+.st-sd__map-svg .ripple.r1 { stroke-dasharray: 1 6; }
+.st-sd__map-svg .contour { stroke: var(--sd-border-2); stroke-width: 0.8; }
+.st-sd__map-svg .contour.c2, .st-sd__map-svg .contour.c3 { stroke: var(--sd-text-3); }
+.st-sd__map-svg .coast { stroke: var(--sd-text); stroke-width: 1.2; stroke-linecap: round; }
+.st-sd__map-svg .inner { stroke: var(--sd-text-2); stroke-width: 0.6; }
 .st-sd__map-svg .route { stroke: var(--sd-text-2); stroke-dasharray: 3 4; }
-.st-sd__map-svg .route-arrow { stroke: var(--sd-text-2); }
-.st-sd__diary-svg .st-sd__diary-ghost { stroke: var(--sd-border-2); stroke-dasharray: 2 3; }
 .st-sd__map-svg .hit { stroke: none; fill: transparent; pointer-events: all; }
-.st-sd__map-svg .here { stroke-dasharray: 2 3; stroke: var(--sd-text-2); }
-.st-sd__map-label { fill: var(--sd-text); font: 12px var(--sd-serif); letter-spacing: 0.1em; }
+.st-sd__map-svg .mk { stroke: var(--sd-text); fill: var(--sd-bg); }
+.st-sd__map-svg .mk-dot { stroke: var(--sd-text); }
+.st-sd__map-svg .deco path, .st-sd__map-svg .deco circle { stroke: var(--sd-text-2); }
+.st-sd__map-label {
+    fill: var(--sd-text);
+    font: 11.5px var(--sd-serif);
+    letter-spacing: 0.08em;
+    paint-order: stroke;
+    stroke: var(--sd-bg) !important;
+    stroke-width: 3px !important;
+    stroke-linejoin: round;
+}
 .st-sd__map-loc { cursor: pointer; outline: none; }
-.st-sd__map-loc .ring { transition: stroke-width 0.2s; }
-.st-sd__map-loc:hover .ring, .st-sd__map-loc:focus-visible .ring { stroke-width: 2.2; }
-.st-sd__map-loc.is-here .ring { stroke-width: 1.6; }
-.st-sd__map-deco path, .st-sd__map-deco circle { stroke: var(--sd-text-2); }
+.st-sd__map-loc .mk { transition: stroke-width 0.2s; }
+.st-sd__map-loc:hover .mk, .st-sd__map-loc:focus-visible .mk { stroke-width: 2; }
+.st-sd__map-svg .pulse, .st-sd__globe-svg .pulse {
+    stroke: var(--sd-text);
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: st-sd-pulse 2.4s ease-out infinite;
+}
+@keyframes st-sd-pulse { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(1.9); opacity: 0; } }
+
+/* 线稿地球 */
+.st-sd__globe-svg { display: block; max-width: 100%; height: auto; cursor: grab; touch-action: none; user-select: none; }
+.st-sd__globe-svg:active { cursor: grabbing; }
+.st-sd__globe-svg path, .st-sd__globe-svg circle { fill: none; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-sd__globe-svg .halo { stroke: var(--sd-border); stroke-dasharray: 1 5; }
+.st-sd__globe-svg .sphere { stroke: var(--sd-text); }
+.st-sd__globe-svg .grat { stroke: var(--sd-border-2); stroke-width: 0.7; }
+.st-sd__globe-svg .contour { stroke: var(--sd-text-3); stroke-width: 0.7; }
+.st-sd__globe-svg .coast { stroke: var(--sd-text); stroke-width: 1.2; }
+.st-sd__globe-svg .mk { stroke: var(--sd-text); fill: var(--sd-bg); }
+
+/* 地图 / 地球 切换：两枚线稿图标，无文字 */
+.st-sd__map-views { display: inline-flex; gap: 4px; }
+.st-sd__map-view {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+.st-sd__map-view svg { width: 18px; height: 18px; }
+.st-sd__map-view svg * { fill: none; stroke: var(--sd-text-3); stroke-width: 1; transition: stroke 0.2s; }
+.st-sd__map-view:hover svg *, .st-sd__map-view.is-on svg * { stroke: var(--sd-text); }
+.st-sd__map-view.is-on { border-color: var(--sd-text); }
+@media (prefers-reduced-motion: reduce) { .st-sd__map-svg .pulse, .st-sd__globe-svg .pulse { animation: none; } }
 
 /* 弹窗眉题（日记 / 地点共用）+ 正文 */
 .st-sd__modal-k { font: 10px var(--sd-mono); letter-spacing: 0.24em; color: var(--sd-text-2) !important; margin-bottom: 10px; }
