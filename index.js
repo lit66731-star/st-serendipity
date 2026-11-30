@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.5.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.5.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3719,49 +3719,87 @@ function renderStoryTime() {
         <div class="st-sd__story-hero">${hero}</div>${metaHtml}${jumpHtml}`);
 }
 
-// 剧情历史区块（char history）：每 100 层一段详细摘要（新→旧），点击可查看该段摘要。
+// 剧情历史区块（char history）：每 100 层一段详细摘要（新→旧）+ 手动补记（from/to 为空）
 function charHistoryBlocks() {
     return (Array.isArray(settings.charHistory) ? settings.charHistory : []).slice().reverse();
+}
+
+// 按楼层（一层 = 用户+角色一轮，开场白并进第一轮）计算每层的总结状态：
+// 已摘要 = 该层消息范围落在某段 char history 区间摘要里；未摘要 = 还没到 100 层或尚未总结。
+function summaryFloors() {
+    const out = [];
+    if (!Array.isArray(chat)) return out;
+    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    const rounds = groupIntoRounds(indexed);
+    const blocks = (Array.isArray(settings.charHistory) ? settings.charHistory : []).filter(b => b.from != null && b.to != null);
+    rounds.forEach((g, rIdx) => {
+        const first = g[0].i;
+        const last = g[g.length - 1].i;
+        const block = blocks.find(b => (b.from - 1) <= last && first <= (b.to - 1));
+        out.push({ index: rIdx, first, last, status: block ? 'done' : 'pending', blockId: block ? block.id : null });
+    });
+    return out;
 }
 
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
+    const floors = summaryFloors();
     const blocks = charHistoryBlocks();
-    if (!blocks.length) {
-        el.html(
-            '<div class="st-sd__section-title">摘要状态（按区间）</div>' +
-            '<div class="st-sd__hint">每 100 层自动做一次详细区间摘要，滚动写入 char history（模型每轮当历史读）；正文不隐藏、不入 char history。点「读取」重新分楼层。</div>'
-        );
-        return;
-    }
-    const pill = (b) => {
-        const isManual = b.from == null && b.to == null;
-        const tag = isManual ? '补记' : '第' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + '楼';
-        return '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="' + tag + '（点击查看）">' + escapeHtml(tag) + '</button>';
+    const ranges = blocks.filter(b => b.from != null || b.to != null);
+    const notes = blocks.filter(b => b.from == null && b.to == null);
+    const doneCount = floors.filter(f => f.status === 'done').length;
+    const pendingCount = floors.length - doneCount;
+    const legend = (key, label, n) => '<span class="st-sd__legend is-' + key + '"><i></i>' + label + ' ' + n + '</span>';
+    const floorPill = (f) => {
+        const tag = '#' + String(f.index).padStart(3, '0');
+        return '<button type="button" class="st-sd__floor-pill is-' + f.status + '" data-floor="' + f.index + '" title="' + tag + ' · ' + (f.status === 'done' ? '已摘要' : '未摘要') + '（点击查看）">' + tag + '</button>';
     };
-    el.html(
-        '<div class="st-sd__section-title">摘要状态（按区间）</div>' +
-        '<div class="st-sd__floor-grid">' + blocks.map(pill).join('') + '</div>' +
-        '<div class="st-sd__hint">每 100 层一段详细摘要。点击查看该段摘要；正文不隐藏、不入 char history。</div>'
-    );
+    let html = '<div class="st-sd__section-title">摘要状态（按楼层）</div>';
+    html += '<div class="st-sd__legend-row">' + legend('done', '已摘要', doneCount) + legend('pending', '未摘要', pendingCount) + '</div>';
+    html += '<div class="st-sd__floor-grid">' + floors.map(floorPill).join('') + '</div>';
+    html += '<div class="st-sd__hint">一层楼 = 用户+角色一轮（开场白并进第一轮）。每满 100 层自动做一次区间摘要；点 #NNN 查看该层所落的区间摘要，未摘要＝还没到 100 层或尚未总结。</div>';
+    if (ranges.length) {
+        html += '<div class="st-sd__section-title">区间摘要（' + ranges.length + '）</div>';
+        html += '<div class="st-sd__floor-grid">' + ranges.map(b => '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼（点击查看）">第' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + '楼</button>').join('') + '</div>';
+    }
+    if (notes.length) {
+        html += '<div class="st-sd__section-title">手动补记（' + notes.length + '）</div>';
+        html += '<div class="st-sd__floor-grid">' + notes.map(b => '<button type="button" class="st-sd__floor-pill is-done" data-block="' + b.id + '" title="手动补记（点击查看）">补记</button>').join('') + '</div>';
+    }
+    el.html(html);
 }
 
-// 点击区间胶囊：弹小窗查看该段摘要
-function openFloorModal(blockId) {
+// 点击楼层胶囊：弹小窗显示该层所落的区间摘要（未摘要则提示）
+function openFloorModal(floorIndex) {
+    const overlay = $('#st-serendipity .st-sd__floor-overlay');
+    if (!overlay.length) return;
+    const f = summaryFloors().find(x => x.index === floorIndex);
+    if (!f) return;
+    const tag = '#' + String(f.index).padStart(3, '0');
+    overlay.find('.st-sd__floor-modal-tag').text(tag);
+    if (f.status === 'done' && f.blockId) {
+        const b = (Array.isArray(settings.charHistory) ? settings.charHistory : []).find(x => x.id === f.blockId);
+        overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-done').text('已摘要 · 第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼');
+        overlay.find('.st-sd__floor-modal-body').html(b && b.text ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>' : '<div class="st-sd__floor-empty">该层暂无摘要。</div>');
+    } else {
+        overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-pending').text('未摘要');
+        overlay.find('.st-sd__floor-modal-body').html('<div class="st-sd__floor-empty">该层还未被总结（每满 100 层自动做一次区间摘要）。</div>');
+    }
+    overlay.show();
+}
+
+// 点击区间摘要/手动补记胶囊：弹小窗显示该段内容
+function openBlockModal(blockId) {
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
     if (!overlay.length) return;
     const b = (Array.isArray(settings.charHistory) ? settings.charHistory : []).find(x => x.id === blockId);
     if (!b) return;
-    const tag = (b.from == null && b.to == null)
-        ? '手动补记'
-        : '第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼';
+    const isManual = b.from == null && b.to == null;
+    const tag = isManual ? '手动补记' : '第 ' + (b.from != null ? b.from : '?') + '–' + (b.to != null ? b.to : '?') + ' 楼';
     overlay.find('.st-sd__floor-modal-tag').text(tag);
-    overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-done').text('已摘要');
-    const body = b.text
-        ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>'
-        : '<div class="st-sd__floor-empty">该区间暂无摘要。</div>';
-    overlay.find('.st-sd__floor-modal-body').html(body);
+    overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-done').text(isManual ? '手动补记' : '已摘要');
+    overlay.find('.st-sd__floor-modal-body').html(b.text ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>' : '<div class="st-sd__floor-empty">暂无内容。</div>');
     overlay.show();
 }
 function closeFloorModal() {
@@ -5958,11 +5996,13 @@ function bindPanelEvents() {
     panel.find('.st-sd__read-chat').on('click', () => {
         if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
         renderSummaryStatus();
-        toastr.success('已读取当前聊天，共 ' + charHistoryBlocks().length + ' 段摘要');
+        toastr.success('已读取当前聊天，共分 ' + summaryFloors().length + ' 层');
     });
-    // 点击区间胶囊查看摘要；弹窗关闭
+    // 点击楼层/区间/补记胶囊查看；弹窗关闭
     panel.on('click', '.st-sd__floor-pill', function () {
-        openFloorModal($(this).data('block'));
+        const $t = $(this);
+        if ($t.data('block')) openBlockModal(String($t.data('block')));
+        else openFloorModal(parseInt($t.data('floor'), 10));
     });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
