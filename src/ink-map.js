@@ -150,7 +150,7 @@ const segPath = (segs, fx, fy) => {
     return d;
 };
 
-// 平面地图：视野随地点增多自动拉远；只有地名一种文字
+// 平面地图：视野随地点增多自动拉远；图上不写任何文字，地名在点击后的弹窗里
 export function mapSvg({ W, H, places, routeNames, here, seed }) {
     let b = placeBounds(places, 2.4);
     let bw = Math.max(7, b.x1 - b.x0), bh = Math.max(4.4, b.y1 - b.y0);
@@ -198,7 +198,7 @@ export function mapSvg({ W, H, places, routeNames, here, seed }) {
             (isHere ? '<circle class="pulse" cx="' + s.x.toFixed(1) + '" cy="' + s.y.toFixed(1) + '" r="' + (s.r + 6) + '"/>' : '') +
             '<circle class="mk" cx="' + s.x.toFixed(1) + '" cy="' + s.y.toFixed(1) + '" r="' + s.r.toFixed(1) + '"/>' +
             '<circle class="mk-dot" cx="' + s.x.toFixed(1) + '" cy="' + s.y.toFixed(1) + '" r="1"/>' +
-            '<text class="st-sd__map-label" x="' + (s.x + s.r + 6).toFixed(1) + '" y="' + (s.y + 4).toFixed(1) + '">' + esc(q.name) + '</text></g>');
+            '<title>' + esc(q.name) + '</title></g>'); // 地图上不写地名（手机上挤），点地点弹窗看；桌面悬停有原生提示
     }
     // 指北针（无字）+ 比例尺（无字）
     const nx = W - 26, ny = 30;

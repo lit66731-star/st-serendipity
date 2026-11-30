@@ -63,6 +63,7 @@ t('地形与 SVG：有海岸线、地名转义、不含 NaN', () => {
     assert.ok(terr.coast.length > 0);
     const svg = mapSvg({ W: 640, H: 380, places, routeNames: ['<渡口>'].concat(order3), here: '清河镇', seed: 7 });
     assert.ok(svg.includes('&lt;渡口&gt;') && !svg.includes('<渡口>'));
+    assert.ok(!svg.includes('<text'), '地图上不写文字，地名只在弹窗里');
     assert.ok(!/NaN|Infinity/.test(svg));
     assert.ok(svg.includes('class="pulse"'), '当前所在有脉冲圈');
 });
