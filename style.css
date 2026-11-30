@@ -2833,3 +2833,12 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 #st-serendipity .st-sd__pin-input { height: 28px; padding: 0 9px; font-size: 11px; flex: 1; min-width: 0; border: 1px solid var(--sd-border-2); border-radius: 0; outline: none; box-sizing: border-box; }
 #st-serendipity .st-sd__pin-input:focus { border-color: var(--sd-text); }
 #st-serendipity .st-sd__pin-add { height: 28px; padding: 0 12px; font-size: 11px; }
+
+/* 每轮注入账单：标签 + 发丝条（长度=占比）+ 等宽字数 */
+.st-sd__ledger { border-top: 1px solid var(--sd-border); padding-top: 8px; }
+.st-sd__ledger-row { display: grid; grid-template-columns: 84px 1fr 52px; align-items: center; gap: 10px; padding: 3px 0; }
+.st-sd__ledger-row span { font-size: 11px; color: var(--sd-text-2) !important; }
+.st-sd__ledger-row i { position: relative; height: 1px; background: repeating-linear-gradient(90deg, var(--sd-border-2) 0 2px, transparent 2px 5px); }
+.st-sd__ledger-row b { position: absolute; left: 0; top: -0.5px; height: 2px; background: var(--sd-text); }
+.st-sd__ledger-row em { font: normal 9.5px var(--sd-mono); text-align: right; color: var(--sd-text) !important; }
+.st-sd__ledger-foot { margin-top: 8px; font-size: 10px; line-height: 1.7; color: var(--sd-text-3) !important; }

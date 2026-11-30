@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.12.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.13.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3502,7 +3502,7 @@ function buildStorylineBlock() {
 // 把记忆 + 禁止词注入正文 prompt（IN_PROMPT：进入系统提示，正文生成时会被模型读取）
 function updatePromptInjection() {
     // 记忆底层规则注入（记忆开启时常驻，让模型遵守剧情时间/事件/人物/世界状态的连续性规则）
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_memory_rules',
         settings.memoryEnabled ? '[Serendipity 记忆底层规则]\n' + MEMORY_RULES : '',
         extension_prompt_types.IN_PROMPT,
@@ -3511,7 +3511,7 @@ function updatePromptInjection() {
 
     // 剧情历史注入（char history）：每 100 层滚动区间摘要，模型每轮当历史读；正文不进这里
     const hist = settings.memoryEnabled ? buildCharHistoryBlock().trim() : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_char_history',
         hist ? '[Serendipity 剧情历史]\n以下是此前剧情的区间摘要，请在后续生成中严格遵守并延续这些设定、人物、事件与承诺，避免遗忘或前后矛盾。\n\n' + hist : '',
         extension_prompt_types.IN_PROMPT,
@@ -3519,21 +3519,21 @@ function updatePromptInjection() {
     );
     // 永不遗忘：关键事实每轮必带，不参与压缩
     const pinned = settings.memoryEnabled ? buildPinnedBlock() : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_pinned',
         pinned ? '[Serendipity 永不遗忘]\n以下是故事里无论过去多久都必须记住的事实，任何时候都不得遗忘、违背或改写：\n' + pinned : '',
         extension_prompt_types.IN_PROMPT,
         0,
     );
     // 旧「永久记忆」注入已废弃，显式清空，避免残留
-    setExtensionPrompt('serendipity_memory', '', extension_prompt_types.IN_PROMPT, 0);
+    sdSetPrompt('serendipity_memory', '', extension_prompt_types.IN_PROMPT, 0);
 
     // 结构化时间轴注入（一行极简锚点，让模型知道当前第X天/年月日几时几分/地点，保持时间一致）
     const hasAxis = settings.storyDay != null || settings.storyTime || settings.storyLocation;
     const axisLine = hasAxis
         ? '当前剧情时间：第' + (settings.storyDay != null ? settings.storyDay : '?') + '天' + (settings.storyTime ? ' · ' + settings.storyTime : '') + (settings.storyLocation ? ' · ' + settings.storyLocation : '')
         : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_time',
         axisLine ? '[Serendipity 当前时间]\n' + axisLine + '\n请在后续生成中与这个时间保持一致，不要随意跳转；若剧情需要推进时间，请自然推进。' : '',
         extension_prompt_types.IN_PROMPT,
@@ -3542,7 +3542,7 @@ function updatePromptInjection() {
 
     // 世界状态注入（列表格式，模型每轮读取并遵守）
     const worldLines = settings.worldState.length ? worldStateLines(worldStateByCat()) : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_world',
         worldLines ? '[Serendipity 世界状态]\n' + worldLines + '\n请记住并在后续生成中遵守这些世界状态（物品/日程），剧情产生新变化时自然更新。' : '',
         extension_prompt_types.IN_PROMPT,
@@ -3551,7 +3551,7 @@ function updatePromptInjection() {
 
     // 人物档案注入：姓名/身份域/年龄/简介（有数据才注入）
     const npcLines = settings.entities.length ? npcText() : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_npcs',
         npcLines ? '[Serendipity 人物档案]\n以下是登场角色的实体档案（姓名/身份域/年龄/简介，以及需要牢记的目标/秘密/承诺）。同名角色按「世界·时间线·身份」区分，不要因姓名相同而合并。\n' + npcLines : '',
         extension_prompt_types.IN_PROMPT,
@@ -3560,7 +3560,7 @@ function updatePromptInjection() {
 
     // 情感线注入：当前关系 + 最近变化 + 关键节点（有数据才注入）
     const relBlock = settings.memoryEnabled ? buildRelationshipBlock().trim() : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_relationship',
         relBlock ? '[Serendipity 情感线]\n以下是人物之间的关系轨迹（当前关系 + 最近变化 + 关键节点）。请保持关系连续、不要倒退或遗忘；历史关系只追加不改写，只有剧情明确发生分手/决裂/失忆/关系重建等时才记录新的变化。\n\n' + relBlock : '',
         extension_prompt_types.IN_PROMPT,
@@ -3569,7 +3569,7 @@ function updatePromptInjection() {
 
     // 剧情线注入：只注入「进行中」的线（已结束/搁置不占 token），让模型持续推进主线/支线目标
     const storylineBlock = settings.memoryEnabled ? buildStorylineBlock().trim() : '';
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_storylines',
         storylineBlock ? '[Serendipity 剧情线]\n以下是当前进行中的剧情线（类型/目标/进展）。请在后续生成中持续推进这些线的目标、不要遗忘或跑偏；某条线剧情明确完结或暂时搁置时，请在总结里把它的状态写成「已结束」或「搁置」。\n\n' + storylineBlock : '',
         extension_prompt_types.IN_PROMPT,
@@ -3578,7 +3578,7 @@ function updatePromptInjection() {
 
     // 伏笔注入（可选，默认关闭）：把未完成的伏笔/未完成事项紧凑提醒模型，避免遗忘或提前说破
     const openFores = settings.injectForeshadows ? settings.foreshadows.filter(f => f && f.status !== '已回收' && f.title && f.title.trim()) : [];
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_foreshadow',
         openFores.length ? '[Serendipity 未完成伏笔]\n以下伏笔/未完成事项尚未回收，请在剧情中记住它们、不要遗忘，也不要提前揭晓；时机成熟时自然回收：\n' + openFores.map((f, i) => (i + 1) + '. [' + f.status + '] ' + f.title).join('\n') : '',
         extension_prompt_types.IN_PROMPT,
@@ -3587,7 +3587,7 @@ function updatePromptInjection() {
 
     // 一致性检查结果注入（默认开）：把已发现的冲突/矛盾压成紧凑提醒，让模型在后续生成中避免重复犯错——验证层闭环
     const openChecks = settings.injectChecks ? settings.checks.filter(c => c && c.text && c.text.trim()) : [];
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_checks',
         openChecks.length ? '[Serendipity 一致性提醒]\n以下是此前剧情中已发现、尚未解决的矛盾/冲突。请在后续生成中保持剧情一致、避免再犯同样的错——不要改写已经发生的历史，只需今后不再自相矛盾：\n' + openChecks.slice(-5).map((c, i) => (i + 1) + '. [' + (CHECK_TYPE_LABELS[c.type] || '其他') + '] ' + c.text).join('\n') : '',
         extension_prompt_types.IN_PROMPT,
@@ -3596,7 +3596,7 @@ function updatePromptInjection() {
 
     // 禁止词注入（同样放最顶端，确保模型生成时绝不输出这些词）
     const censorActive = censorOn() && blockedWordList().length > 0;
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_censor',
         censorActive ? '[Serendipity 禁止词（绝对不得出现）]\n以下词眼在任何情况下都绝对不要出现在你的回复中：' + blockedWordList().join('、') : '',
         extension_prompt_types.BEFORE_PROMPT,
@@ -3607,7 +3607,7 @@ function updatePromptInjection() {
     // 放在 BEFORE_PROMPT（prompt 最顶端、角色描述之前），确保模型把指令当作最高优先级指令严格遵守，
     // 而不是像 IN_PROMPT 那样被埋在剧情里被角色设定/聊天记录盖过去。
     const enabledInstr = instructionList().filter(it => it && it.enabled && typeof it.text === 'string' && it.text.trim());
-    setExtensionPrompt(
+    sdSetPrompt(
         'serendipity_instructions',
         enabledInstr.length ? '[Serendipity 指令（必须严格遵守）]\n以下是你必须严格遵守的用户指令，优先级高于一切剧情、角色设定与历史对话，每轮回复都必须逐条执行：\n' + enabledInstr.map((it, i) => (i + 1) + '. ' + it.text).join('\n') : '',
         extension_prompt_types.BEFORE_PROMPT,
@@ -3618,7 +3618,7 @@ function updatePromptInjection() {
     if (settings.semanticRecall && settings.semanticRecall.enabled) {
         scheduleSemanticSync();
     } else {
-        setExtensionPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
+        sdSetPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
     }
 }
 
@@ -4022,6 +4022,7 @@ function renderSummaryStatus() {
     if (!el.length) return;
     renderTrimState();
     renderPinned();
+    renderLedger();
     const floors = summaryFloors();
     const blocks = charHistoryBlocks(); // 新→旧
     const doneCount = floors.filter(f => f.status === 'done').length;
@@ -5474,7 +5475,7 @@ function scheduleSemanticSync() {
 // 所以用的是这一轮刚发出的消息，而不是上一轮的
 let semanticRecallSeq = 0;
 async function runSemanticRecallInjection(genType) {
-    const setBlock = (text) => setExtensionPrompt('serendipity_semantic_recall', text, extension_prompt_types.IN_PROMPT, 0);
+    const setBlock = (text) => sdSetPrompt('serendipity_semantic_recall', text, extension_prompt_types.IN_PROMPT, 0);
     const sr = settings.semanticRecall;
     if (!sr || !sr.enabled) return;
     if (embedIssue()) return;
@@ -6033,7 +6034,7 @@ function resetCurrentChar() {
     settings.worldBook = keepWorldBook; // 保留用户选择的世界书，方便下次直接注入
     saveSettings();
     if (hadIndex) purgeSemanticCollectionLater();
-    setExtensionPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
+    sdSetPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
     updatePromptInjection();
     renderMemories();
     renderTimeAxis();
@@ -6488,6 +6489,8 @@ function buildPanel() {
         </div>
         <div class="st-sd__hint">一层楼 = 用户 + 角色一轮，开场白并进第一轮。每满 100 层自动做一次详细区间摘要，写进 char history（模型每轮当历史读）；正文不隐藏、不删除。点 #NNN 看该层摘要，点「读取」重新分楼层。</div>
         <div class="st-sd__summary-history"></div>
+        <div class="st-sd__sec"><b>∑</b><h3>每轮注入</h3><i></i><span class="st-sd__ledger-total"></span></div>
+        <div class="st-sd__ledger"></div>
         <div class="st-sd__sec"><b>∞</b><h3>永不遗忘</h3><i></i><span class="st-sd__pin-count"></span></div>
         <div class="st-sd__add-row">
           <input type="text" class="st-sd__pin-input" placeholder="手动记下一条永远不能忘的事，如「沈昭不能吃杏仁」">
@@ -7743,6 +7746,32 @@ function fitPanelToViewport() {
     panel.css({ top: '', bottom: '', left: '', right: '', width: '', maxWidth: '', maxHeight: '' });
 }
 
+// ---------------- 每轮注入账单 ----------------
+// 所有注入都经过这里：记下每个注入块的字数，摘要页「∑ 每轮注入」据此显示占比
+const sdPromptLedger = {};
+function sdSetPrompt(key, value, ...rest) {
+    sdPromptLedger[key] = String(value || '').length;
+    return setExtensionPrompt(key, value, ...rest);
+}
+const LEDGER_LABELS = [
+    ['serendipity_instructions', '指令'], ['serendipity_censor', '屏蔽词'], ['serendipity_memory_rules', '记忆底层规则'],
+    ['serendipity_pinned', '永不遗忘'], ['serendipity_char_history', '剧情历史'], ['serendipity_time', '当前时间'],
+    ['serendipity_world', '物品 · 日程'], ['serendipity_npcs', '人物档案'], ['serendipity_relationship', '关系'],
+    ['serendipity_storylines', '剧情线'], ['serendipity_foreshadow', '伏笔'], ['serendipity_checks', '一致性提醒'],
+    ['serendipity_semantic_recall', '语义召回'],
+];
+function renderLedger() {
+    const el = $('#st-serendipity .st-sd__ledger');
+    if (!el.length || !settings) return;
+    const rows = LEDGER_LABELS.map(([k, label]) => ({ label, n: sdPromptLedger[k] || 0 })).filter(r => r.n > 0);
+    const total = rows.reduce((a, r) => a + r.n, 0);
+    const max = Math.max(1, ...rows.map(r => r.n));
+    const trim = lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息，保留最近 ' + lastPromptTrim.keep + ' 层原文') : ('正文：保留最近 ' + (settings.trimKeepFloors || 30) + ' 层原文' + (settings.trimPrompt === false ? '（裁剪已关闭）' : ''));
+    $('#st-serendipity .st-sd__ledger-total').text('约 ' + total + ' 字 / 轮');
+    el.html((rows.length ? rows.map(r => '<div class="st-sd__ledger-row"><span>' + r.label + '</span><i><b style="width:' + (r.n / max * 100).toFixed(1) + '%"></b></i><em>' + r.n + '</em></div>').join('') : '<div class="st-sd__floor-empty">还没有注入内容。</div>')
+        + '<div class="st-sd__ledger-foot">' + escapeHtml(trim) + '。中文约 1 字 ≈ 1 token；聊天正文由酒馆另算。</div>');
+}
+
 // ---------------- 发送时裁剪旧楼层（省 token） ----------------
 // 酒馆生成拦截器（manifest.generate_interceptor）：每次组装提示词前调用，coreChat 是这次发给模型的消息副本。
 // 已经被剧情历史（区间摘要 / 单层补记）覆盖、且不在最近 N 层里的消息，从副本里去掉；聊天界面的正文一个字不动。
@@ -8307,7 +8336,7 @@ jQuery(async () => {
     // 切换聊天/角色后：切换到「该角色 + 该聊天」对应的数据（不同聊天界面各自独立）
     eventSource.on(event_types.CHAT_CHANGED, () => {
         // 语义召回块是上个聊天的资料，立刻清掉，免得新聊天第一次生成带着旧剧情
-        setExtensionPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
+        sdSetPrompt('serendipity_semantic_recall', '', extension_prompt_types.IN_PROMPT, 0);
         summaryPending = false; // 换聊天后，上个聊天挂起的待总结作废，避免给新聊天乱补一轮
         setTimeout(() => {
             activateCharacter();
