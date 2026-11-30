@@ -26,7 +26,7 @@ import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fade
 import { mountInkFx } from './src/ink-fx.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.7.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.7.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -5868,9 +5868,27 @@ function cycleStorylineStatus(sl) {
     sl.status = STORYLINE_STATUS[(i + 1) % STORYLINE_STATUS.length];
 }
 
+// 页签下的手绘墨线：对齐选中页签的文字宽度；draw=true 时重画一遍
+function moveTabInk(draw) {
+    const ink = document.querySelector('#st-serendipity .st-sd__tab-ink');
+    const tab = document.querySelector('#st-serendipity .st-sd__tab.is-active');
+    if (!ink || !tab || !tab.offsetWidth) return;
+    const cs = getComputedStyle(tab);
+    const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+    ink.style.width = Math.max(12, tab.offsetWidth - pl - pr) + 'px';
+    ink.style.transform = 'translateX(' + (tab.offsetLeft + pl) + 'px)';
+    if (draw) {
+        ink.classList.remove('is-draw');
+        void ink.getBoundingClientRect();
+        ink.classList.add('is-draw');
+    }
+}
+
 function renderCharBinding() {
     const el = $('#st-serendipity .st-sd__char');
-    if (el.length) el.text(activeChar ? ('绑定角色：' + activeChar) : '未绑定角色');
+    if (!el.length) return;
+    el.text(activeChar || '未绑定角色');
+    $('#st-serendipity .st-sd__bindrow').toggleClass('is-empty', !activeChar);
 }
 
 // ---------------- 图标 ----------------
@@ -5899,13 +5917,20 @@ function buildPanel() {
     <div id="st-serendipity" class="st-sd" style="display:none">
       <div class="st-sd__head">
         <div class="st-sd__head-left">
-          <div class="st-sd__brand">
-            <span class="st-sd__title">Serendipity</span>
-            <span class="st-sd__version">v${VERSION}</span>
+          <div class="st-sd__eyebrow">
+            <span>Serendipity</span><i></i>
+            <span class="st-sd__version">N° ${VERSION}</span>
             <button type="button" class="st-sd__chk-update" title="检查插件是否有新版本">检查更新</button>
           </div>
+          <div class="st-sd__brand">
+            <span class="st-sd__title">Serendipity</span>
+            <span class="st-sd__subtitle">剧情连续性 · 长期记忆</span>
+          </div>
+          <div class="st-sd__rule" aria-hidden="true"><span></span><svg viewBox="0 0 34 10"><path d="M2 5h8M24 5h8"/><path d="M17 1l4 4-4 4-4-4z"/><circle cx="17" cy="5" r=".8"/></svg><span></span></div>
           <div class="st-sd__bindrow">
+            <svg class="st-sd__avatar" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12"/><circle cx="13" cy="10.5" r="4"/><path d="M5.5 21c1.8-3.4 4.4-5 7.5-5s5.7 1.6 7.5 5"/></svg>
             <span class="st-sd__char"></span>
+            <span class="st-sd__bind-tag">BOUND · 绑定角色</span>
           </div>
         </div>
         <button type="button" class="st-sd__close" title="关闭">${ICONS.close}</button>
@@ -5930,6 +5955,7 @@ function buildPanel() {
         <button type="button" class="st-sd__tab" data-tab="people">人物</button>
         <button type="button" class="st-sd__tab" data-tab="fore">伏笔</button>
         <button type="button" class="st-sd__tab" data-tab="check">检查</button>
+        <svg class="st-sd__tab-ink" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 6.5 Q 25 4.6 50 6.5 T 100 6.5"/></svg>
       </div>
 
       <div class="st-sd__pane" data-pane="memory" style="display:none">
@@ -6214,6 +6240,10 @@ function buildPanel() {
     $('body').append(html);
     bindPanelEvents();
     mountInkFx(document.getElementById('st-serendipity'), { version: VERSION }); // 墨线外壳：粒子场 + 线框角标（唯一主题）
+    if (window.ResizeObserver) {
+        const ro = new ResizeObserver(() => moveTabInk(false));
+        document.querySelectorAll('#st-serendipity .st-sd__tab').forEach(t => ro.observe(t));
+    }
     renderModelOverview(); // 模型页现在是默认首页：进来先看到三个任务各自用哪个模型，未配置就引导去接 API
 }
 
@@ -6255,6 +6285,7 @@ function bindPanelEvents() {
         const name = $(this).data('tab');
         panel.find('.st-sd__tab').removeClass('is-active');
         $(this).addClass('is-active');
+        moveTabInk(true);
         panel.find('.st-sd__pane').hide();
         panel.find(`.st-sd__pane[data-pane="${name}"]`).show();
         if (name === 'recall') renderRecall();
@@ -7141,6 +7172,7 @@ function togglePanel(force) {
         renderChecks();
         renderCharBinding();
         renderRecall();
+        requestAnimationFrame(() => moveTabInk(true)); // 面板刚显示时页签才有宽度，下一帧对齐墨线
     } else {
         panel.hide();
     }
