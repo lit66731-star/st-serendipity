@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.10.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.11.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -370,6 +370,8 @@ function freshCharSettings() {
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
         trimPrompt: true,       // 发送时裁掉已被剧情历史覆盖的旧楼层（只裁发给模型的副本，聊天正文不动）
         trimKeepFloors: 30,     // 裁剪时保留最近多少层原文
+        charChapters: [],       // 剧情历史的上层概要 [{ id, level(1章/2卷/3部), from, to, dayFrom, dayTo, text, srcIds }]：旧摘要合并而成，原摘要不删
+        historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
         diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
@@ -422,7 +424,7 @@ function freshCharSettings() {
 // 规范化单个角色的数据（补默认值 + 指令结构迁移）
 function normalizeCharSettings(cs) {
     if (!cs || typeof cs !== 'object') cs = {};
-    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'diary', 'map']) {
+    for (const key of ['memories', 'longMemories', 'permanentMemories', 'summarizedSources', 'worldState', 'entities', 'relationshipLines', 'timeline', 'checks', 'foreshadows', 'summaryJournal', 'timeFixLog', 'ignoredChecks', 'summaryArchive', 'charHistory', 'charChapters', 'diary', 'map']) {
         if (!Array.isArray(cs[key])) cs[key] = [];
     }
     cs.ignoredChecks = cs.ignoredChecks.filter(t => typeof t === 'string').slice(-100);
@@ -3164,6 +3166,7 @@ async function compressChatHistory() {
         renderSummaryStatus();
 
         toastr.success('已把第 ' + from + '–' + to + ' 楼共 ' + indexedOld.length + ' 条总结为一段详细摘要，写入剧情历史（char history），正文保留');
+        setTimeout(maybeRollupHistory, 0);
     } catch (e) {
         console.error('[Serendipity] 生成剧情摘要失败（阶段=压缩，batch=' + batchId + '，来源=第' + (indexedOld.length ? indexedOld[0].i + 1 : '?') + '–' + (indexedOld.length ? indexedOld[indexedOld.length - 1].i + 1 : '?') + '楼，可重试）：', e);
         settleCompressionTx(compressionTx, 'failed_retryable', safeErrorText(e));
@@ -3247,23 +3250,151 @@ function buildMemoryBlock() {
 }
 
 // 剧情历史（char history）：把每 100 层的滚动区间摘要拼成一段，模型每轮当历史读（正文不隐藏、不入 char history）
+const HIST_LEVEL_NAMES = ['段', '章', '卷', '部'];
+const histLen = (x) => String((x && x.text) || '').length;
+const histBudget = () => Math.max(1500, Math.min(60000, Math.floor(Number(settings.historyBudget) || 6000)));
+
+// 区间摘要去重：被更大区间完整覆盖的条目（如单层补记被 100 层区间摘要覆盖）不再单独出现
+function historySegments() {
+    const list = (Array.isArray(settings.charHistory) ? settings.charHistory : []).filter(h => h && h.from != null && h.to != null && h.text);
+    const bySpan = list.slice().sort((x, y) => (y.to - y.from) - (x.to - x.from));
+    const keep = [];
+    for (const e of bySpan) {
+        if (keep.some(r => r.from <= e.from && r.to >= e.to && (r.to - r.from) > (e.to - e.from))) continue;
+        keep.push(e);
+    }
+    return keep.sort((x, y) => x.from - y.from || x.to - y.to);
+}
+// 当前「最上层」表示：每个单元要么是没被合并的段，要么是没被更上层合并的章/卷
+function historyUnits() {
+    const chapters = Array.isArray(settings.charChapters) ? settings.charChapters : [];
+    const covered = new Set();
+    for (const c of chapters) for (const id of (c.srcIds || [])) covered.add(id);
+    const units = [];
+    for (const e of historySegments()) if (!covered.has(e.id)) units.push({ ...e, level: 0 });
+    for (const c of chapters) if (!covered.has(c.id)) units.push(c);
+    return units.sort((x, y) => x.from - y.from || (y.level || 0) - (x.level || 0));
+}
+// 某层还没被合并的单元（level 0 = 段）
+function uncoveredAt(level) {
+    const chapters = Array.isArray(settings.charChapters) ? settings.charChapters : [];
+    const covered = new Set();
+    for (const c of chapters) for (const id of (c.srcIds || [])) covered.add(id);
+    const pool = level === 0 ? historySegments() : chapters.filter(c => c.level === level);
+    return pool.filter(u => !covered.has(u.id)).sort((x, y) => x.from - y.from);
+}
+
 const CHAR_HISTORY_FADE_DAYS = 30; // 久远剧情摘要超过多少天标记「模糊」
 
 function buildCharHistoryBlock() {
-    const list = Array.isArray(settings.charHistory) ? settings.charHistory : [];
-    if (!list.length) return '';
+    const notes = (Array.isArray(settings.charHistory) ? settings.charHistory : []).filter(h => h && h.from == null && h.to == null && h.text);
+    const units = historyUnits();
+    if (!notes.length && !units.length) return '';
     const nowDay = settings.storyDay;
-    return list.map(h => {
-        const head = (h.from == null && h.to == null)
-            ? '手动补记'
-            : '第 ' + (h.from != null ? h.from : '?') + '–' + (h.to != null ? h.to : '?') + ' 楼';
-        // 久远记忆模糊化：超过阈值天数的旧摘要，标「较久远、细节可能模糊」，但保留内容供模型慢慢想起
-        let note = '';
-        if (nowDay != null && h.day != null && (nowDay - h.day) > CHAR_HISTORY_FADE_DAYS) {
-            note = '（较久远的记忆，细节可能模糊，可慢慢想起）\n';
+    const fmt = (u) => {
+        const lv = u.level || 0;
+        const head = (lv ? '【第' + HIST_LEVEL_NAMES[lv] + '概要 · ' : '【') + '第 ' + u.from + '–' + u.to + ' 楼】';
+        const day = u.day != null ? u.day : u.dayTo;
+        const fade = nowDay != null && day != null && (nowDay - day) > CHAR_HISTORY_FADE_DAYS ? '（较久远的记忆，细节可能模糊，可慢慢想起）\n' : '';
+        return head + '\n' + fade + u.text;
+    };
+    // 预算：补记永远保留；单元从最新往前放，放不下的最旧部分只留一行标记（细节仍在召回里）
+    const budget = histBudget();
+    let used = notes.reduce((n, h) => n + histLen(h) + 12, 0);
+    const kept = [];
+    let cutTo = null;
+    for (let i = units.length - 1; i >= 0; i--) {
+        const cost = histLen(units[i]) + 24;
+        if (kept.length && used + cost > budget) { cutTo = units[i].to; break; }
+        kept.unshift(units[i]);
+        used += cost;
+    }
+    const parts = [];
+    if (cutTo != null) parts.push('【第 1–' + cutTo + ' 楼】\n（更早的剧情已压缩，细节可能需要慢慢想起）');
+    for (const u of kept) parts.push(fmt(u));
+    for (const h of notes) parts.push('【手动补记】\n' + h.text);
+    return parts.join('\n\n');
+}
+
+// ---------------- 剧情历史分层合并（段 → 章 → 卷 → 部） ----------------
+// 最近的段原样保留（约占预算一半）；更早的段每 2–8 段合并成一章，章多了合并成卷，最多三层。原摘要不删。
+let historyRolling = false;
+function planRollup() {
+    const budget = histBudget();
+    const total = historyUnits().reduce((n, u) => n + histLen(u) + 24, 0);
+    const over = total > budget * 0.95; // 超预算时放宽上层合并门槛，尽量不靠截断
+    for (let level = 0; level <= 2; level++) {
+        const pool = uncoveredAt(level);
+        let older;
+        if (level === 0) {
+            let cum = 0, cut = pool.length;
+            for (let i = pool.length - 1; i >= 0; i--) { cum += histLen(pool[i]); if (cum > budget * 0.45) break; cut = i; }
+            older = pool.slice(0, cut);
+            const chars = older.reduce((n, u) => n + histLen(u), 0);
+            if (older.length < 2 || (older.length < 5 && chars < budget * 0.3)) continue;
+        } else {
+            older = pool.slice(0, Math.max(0, pool.length - (over ? 1 : 2)));
+            if (older.length < 4 && !(over && older.length >= 2)) continue;
         }
-        return '【' + head + '】\n' + note + (h.text || '');
-    }).join('\n\n');
+        const group = [];
+        let chars = 0;
+        for (const u of older) {
+            if (group.length >= 2 && (group.length >= 8 || chars + histLen(u) > 9000)) break;
+            group.push(u); chars += histLen(u);
+        }
+        if (group.length >= 2) return { level: level + 1, items: group };
+    }
+    return null;
+}
+async function rollupText(items, level) {
+    const name = HIST_LEVEL_NAMES[level];
+    const systemPrompt = [
+        '你是剧情记录助手。下面是按时间顺序排列的几段剧情摘要。请把它们合并成一' + name + '概要。',
+        '要求：',
+        '1. 只输出概要正文，不要标题、序号、解释。',
+        '2. 必须保留：关键事件与转折、人物关系的变化、约定与承诺、未解决的伏笔、重要物品与地点、时间节点（第几天）。',
+        '3. 去掉重复、寒暄和琐碎细节；用中文第三人称，按时间顺序，控制在 ' + ([0, 700, 800, 900][level] || 900) + ' 字以内。',
+    ].join('\n');
+    const prompt = items.map(u => '【第 ' + u.from + '–' + u.to + ' 楼】\n' + u.text).join('\n\n');
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const raw = await callCustomApi({ prompt, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+            const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+            if (out) return out;
+            throw new Error('合并返回空内容');
+        } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 2000 * attempt)); }
+    }
+    throw lastErr;
+}
+async function maybeRollupHistory() {
+    if (historyRolling || !settings || selected_group || !taskConfigured('incremental_digest')) return;
+    if (isCompressing || isSummarizing) return;
+    historyRolling = true;
+    const st = settings;
+    try {
+        for (let guard = 0; guard < 12; guard++) {
+            const plan = planRollup();
+            if (!plan) break;
+            const text = await rollupText(plan.items, plan.level);
+            if (settings !== st) return; // 期间切换了聊天，丢弃
+            const days = plan.items.map(u => (u.day != null ? u.day : u.dayTo)).filter(d => d != null);
+            const startDays = plan.items.map(u => (u.day != null ? u.day : u.dayFrom)).filter(d => d != null);
+            settings.charChapters.push({
+                id: uid(), level: plan.level, at: Date.now(),
+                from: plan.items[0].from, to: plan.items[plan.items.length - 1].to,
+                dayFrom: startDays.length ? Math.min(...startDays) : null, dayTo: days.length ? Math.max(...days) : null,
+                text, srcIds: plan.items.map(u => u.id),
+            });
+            await saveSettingsImmediate();
+            toastr.info('剧情历史：第 ' + plan.items[0].from + '–' + plan.items[plan.items.length - 1].to + ' 楼已合并为一' + HIST_LEVEL_NAMES[plan.level]);
+        }
+    } catch (e) {
+        console.warn('[Serendipity] 剧情历史合并失败（下次再试，注入仍受预算保护）：', e);
+    } finally {
+        historyRolling = false;
+        if (settings === st) { updatePromptInjection(); renderSummaryStatus(); }
+    }
 }
 
 // 情感线注入正文：当前关系（始终）+ 最近变化（限 5 条）+ 关键节点（每条线第一条），控制 token 不爆
@@ -3835,9 +3966,18 @@ function renderSummaryStatus() {
     const shown = summaryHistoryExpanded ? blocks : blocks.slice(0, SUMMARY_HISTORY_PREVIEW);
     let h = sdSec('02', '剧情历史', blocks.length + ' 段');
     h += '<div class="st-sd__hist-list">' + shown.map(charHistoryCardHtml).join('') + '</div>';
+    const chapters = (Array.isArray(settings.charChapters) ? settings.charChapters : []).slice().sort((x, y) => (y.level - x.level) || (y.from - x.from));
+    let chHtml = '';
+    if (chapters.length) {
+        chHtml += sdSec('03', '分层概要', chapters.length + ' 份');
+        chHtml += '<div class="st-sd__hist-list">' + chapters.map(c => '<button type="button" class="st-sd__hist-card is-rollup" data-block="' + escapeHtml(String(c.id)) + '">'
+            + '<span class="st-sd__hist-k"><span>第' + HIST_LEVEL_NAMES[c.level] + ' · 第 ' + c.from + '–' + c.to + ' 楼</span><span>' + (c.dayFrom != null ? 'DAY ' + String(c.dayFrom).padStart(3, '0') + '–' + String(c.dayTo != null ? c.dayTo : c.dayFrom).padStart(3, '0') : '') + '</span></span>'
+            + '<span class="st-sd__hist-body">' + escapeHtml(c.text.length > 90 ? c.text.slice(0, 90) + '……' : c.text) + '</span></button>').join('') + '</div>';
+    }
     if (blocks.length > SUMMARY_HISTORY_PREVIEW) {
         h += '<button type="button" class="st-sd__hist-more">' + (summaryHistoryExpanded ? '收起' : ('展开全部 ' + blocks.length + ' 段')) + '</button>';
     }
+    h += chHtml;
     hist.html(h);
 }
 
@@ -3862,6 +4002,15 @@ function openFloorModal(floorIndex) {
 
 // 点击区间摘要/手动补记胶囊：弹小窗显示该段内容
 function openBlockModal(blockId) {
+    const ch = (Array.isArray(settings.charChapters) ? settings.charChapters : []).find(x => x.id === blockId);
+    if (ch) {
+        const overlay = $('#st-serendipity .st-sd__floor-overlay');
+        overlay.find('.st-sd__floor-modal-tag').text('第 ' + ch.from + '–' + ch.to + ' 楼');
+        overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-done').text('第' + HIST_LEVEL_NAMES[ch.level] + '概要 · 合并 ' + (ch.srcIds || []).length + ' 份');
+        overlay.find('.st-sd__floor-modal-body').html('<pre class="st-sd__floor-summary">' + escapeHtml(ch.text) + '</pre>');
+        overlay.show();
+        return;
+    }
     const overlay = $('#st-serendipity .st-sd__floor-overlay');
     if (!overlay.length) return;
     const b = (Array.isArray(settings.charHistory) ? settings.charHistory : []).find(x => x.id === blockId);
@@ -3952,6 +4101,7 @@ async function summarizeAllFloors() {
         updatePromptInjection();
         renderSummaryStatus();
         toastr.success(done ? ('已批量补记 ' + done + ' 层，一层一条详细摘要') : '所有楼层都已摘要，无需补记');
+        setTimeout(maybeRollupHistory, 0);
     } catch (e) {
         console.error('[Serendipity] 批量补记失败：', e);
         toastr.error('批量补记中断（已完成的部分已保存）：' + safeErrorText(e));
@@ -6227,6 +6377,12 @@ function buildPanel() {
           <span class="st-sd__label">层原文</span>
           <span class="st-sd__trim-state"></span>
         </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
+          <span class="st-sd__label">剧情历史每轮最多注入</span>
+          <input type="number" class="st-sd__hist-budget" min="1500" max="60000" step="500">
+          <span class="st-sd__label">字</span>
+          <span class="st-sd__hist-state"></span>
+        </div>
         <div class="st-sd__toolbar st-sd__summary-bar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>
@@ -6574,6 +6730,17 @@ function bindPanelEvents() {
         if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
         renderSummaryStatus();
         toastr.success('已读取当前聊天，共分 ' + summaryFloors().length + ' 层');
+    });
+    // 剧情历史注入预算
+    panel.on('change', '.st-sd__hist-budget', function () {
+        let v = parseInt(this.value, 10);
+        if (isNaN(v)) v = 6000;
+        settings.historyBudget = Math.max(1500, Math.min(60000, v));
+        this.value = settings.historyBudget;
+        saveSettings();
+        updatePromptInjection();
+        renderTrimState();
+        maybeRollupHistory();
     });
     // 发送时裁剪旧楼层：开关 + 保留层数
     panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); });
@@ -7489,6 +7656,11 @@ globalThis.serendipityPromptTrim = async function (coreChat) {
 function renderTrimState() {
     const el = $('#st-serendipity .st-sd__trim-state');
     if (!el.length || !settings) return;
+    const bi = $('#st-serendipity .st-sd__hist-budget');
+    if (bi.length && document.activeElement !== bi[0]) bi.val(histBudget());
+    const block = buildCharHistoryBlock();
+    const ch = (Array.isArray(settings.charChapters) ? settings.charChapters : []);
+    $('#st-serendipity .st-sd__hist-state').text('当前注入约 ' + block.length + ' 字' + (ch.length ? ' · 已合并 ' + ch.filter(c => c.level === 1).length + ' 章' + (ch.some(c => c.level > 1) ? ' / ' + ch.filter(c => c.level > 1).length + ' 卷' : '') : ''));
     $('#st-serendipity .st-sd__trim-toggle').prop('checked', settings.trimPrompt !== false);
     const inp = $('#st-serendipity .st-sd__trim-keep');
     if (inp.length && document.activeElement !== inp[0]) inp.val(settings.trimKeepFloors || 30);
@@ -7994,6 +8166,7 @@ jQuery(async () => {
                     toastr.info('已达到自动记忆总结触发条件，请在 Serendipity 模型页为「记忆总结」任务绑定提供方与模型', undefined, { timeOut: 8000 });
                 }
             }
+            maybeRollupHistory(); // 剧情历史超预算时把旧段合并成章/卷（没东西可合并时立即返回）
             maybeAutoCompress(); // 每100楼自动区间总结：总结若已同步置 isSummarizing 会自动跳过，总结没跑或已跑完才触发
         }, 200);
     });

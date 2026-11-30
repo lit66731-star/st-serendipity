@@ -2814,3 +2814,8 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 .st-sd__trim-keep { width: 58px; flex: 0 0 auto; text-align: center; font-family: var(--sd-mono) !important; }
 #st-serendipity .st-sd__trim-keep { height: 26px; padding: 0 6px; font-size: 11px; }
 .st-sd__trim-state { margin-left: auto; font: 9.5px var(--sd-mono); letter-spacing: 0.06em; color: var(--sd-text-3) !important; }
+.st-sd__hist-budget { width: 72px; flex: 0 0 auto; text-align: center; font-family: var(--sd-mono) !important; }
+#st-serendipity .st-sd__hist-budget { height: 26px; padding: 0 6px; font-size: 11px; }
+.st-sd__hist-state { margin-left: auto; font: 9.5px var(--sd-mono); letter-spacing: 0.06em; color: var(--sd-text-3) !important; }
+.st-sd__trim-row + .st-sd__trim-row { margin-top: 0; }
+.st-sd__hist-card.is-rollup { border-style: dashed; }
