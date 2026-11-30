@@ -25,7 +25,7 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.6.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.6.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -3123,6 +3123,7 @@ async function compressChatHistory() {
             at: Date.now(),
             from,
             to,
+            day: settings.storyDay,
             text: summary,
             characterId: currentCharKey(),
             chatId: currentChatId(),
@@ -3223,14 +3224,22 @@ function buildMemoryBlock() {
 }
 
 // 剧情历史（char history）：把每 100 层的滚动区间摘要拼成一段，模型每轮当历史读（正文不隐藏、不入 char history）
+const CHAR_HISTORY_FADE_DAYS = 30; // 久远剧情摘要超过多少天标记「模糊」
+
 function buildCharHistoryBlock() {
     const list = Array.isArray(settings.charHistory) ? settings.charHistory : [];
     if (!list.length) return '';
+    const nowDay = settings.storyDay;
     return list.map(h => {
         const head = (h.from == null && h.to == null)
             ? '手动补记'
             : '第 ' + (h.from != null ? h.from : '?') + '–' + (h.to != null ? h.to : '?') + ' 楼';
-        return '【' + head + '】\n' + (h.text || '');
+        // 久远记忆模糊化：超过阈值天数的旧摘要，标「较久远、细节可能模糊」，但保留内容供模型慢慢想起
+        let note = '';
+        if (nowDay != null && h.day != null && (nowDay - h.day) > CHAR_HISTORY_FADE_DAYS) {
+            note = '（较久远的记忆，细节可能模糊，可慢慢想起）\n';
+        }
+        return '【' + head + '】\n' + note + (h.text || '');
     }).join('\n\n');
 }
 
@@ -3877,7 +3886,7 @@ async function summarizeAllFloors() {
 
             const from = floor.first + 1;
             const to = floor.last + 1;
-            settings.charHistory.push({ id: uid(), at: Date.now(), from, to, text: summary, characterId: currentCharKey(), chatId: currentChatId() });
+            settings.charHistory.push({ id: uid(), at: Date.now(), from, to, day: settings.storyDay, text: summary, characterId: currentCharKey(), chatId: currentChatId() });
             // 推进压缩游标到本层最后一条消息：自动区间摘要会跳过已补过的楼层，不重复总结
             const lastSig = messageSig(chat[floor.last]);
             if (lastSig && lastSig !== '||0') settings.lastCompressToKey = lastSig;
@@ -5580,7 +5589,7 @@ function addManualNote() {
     // 手动补记也写进 char history（与每 100 层区间摘要同一条历史，模型每轮读到）；from/to 为空表示手工补记
     settings.charHistory.push({
         id: uid(), at: Date.now(),
-        from: null, to: null, text,
+        from: null, to: null, day: settings.storyDay, text,
         characterId: currentCharKey(), chatId: currentChatId(),
     });
     saveSettings();
