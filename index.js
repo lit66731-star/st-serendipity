@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.9.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.10.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -368,6 +368,8 @@ function freshCharSettings() {
         autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
+        trimPrompt: true,       // 发送时裁掉已被剧情历史覆盖的旧楼层（只裁发给模型的副本，聊天正文不动）
+        trimKeepFloors: 30,     // 裁剪时保留最近多少层原文
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
         diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
@@ -3810,6 +3812,7 @@ const SUMMARY_HISTORY_PREVIEW = 6;
 function renderSummaryStatus() {
     const el = $('#st-serendipity .st-sd__summary-status');
     if (!el.length) return;
+    renderTrimState();
     const floors = summaryFloors();
     const blocks = charHistoryBlocks(); // 新→旧
     const doneCount = floors.filter(f => f.status === 'done').length;
@@ -6217,6 +6220,13 @@ function buildPanel() {
 
       <div class="st-sd__pane" data-pane="summary" style="display:none">
         <div class="st-sd__summary-status"></div>
+        <div class="st-sd__toolbar st-sd__trim-row">
+          <label class="st-sd__switch"><input type="checkbox" class="st-sd__trim-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">发送时裁掉已摘要的旧楼层，保留最近</span>
+          <input type="number" class="st-sd__trim-keep" min="5" max="500" step="1">
+          <span class="st-sd__label">层原文</span>
+          <span class="st-sd__trim-state"></span>
+        </div>
         <div class="st-sd__toolbar st-sd__summary-bar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>
@@ -6564,6 +6574,15 @@ function bindPanelEvents() {
         if (!Array.isArray(chat) || !chat.length) { toastr.info('当前没有聊天记录可读取'); return; }
         renderSummaryStatus();
         toastr.success('已读取当前聊天，共分 ' + summaryFloors().length + ' 层');
+    });
+    // 发送时裁剪旧楼层：开关 + 保留层数
+    panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); });
+    panel.on('change', '.st-sd__trim-keep', function () {
+        let v = parseInt(this.value, 10);
+        if (isNaN(v)) v = 30;
+        settings.trimKeepFloors = Math.max(5, Math.min(500, v));
+        this.value = settings.trimKeepFloors;
+        saveSettings();
     });
     // 批量补记：调 API 逐层把未摘要的楼层补成详细摘要（一层一条）
     panel.find('.st-sd__single-summary').on('click', summarizeAllFloors);
@@ -7432,6 +7451,48 @@ function fitPanelToViewport() {
     const panel = $('#st-serendipity');
     if (!panel.length) return;
     panel.css({ top: '', bottom: '', left: '', right: '', width: '', maxWidth: '', maxHeight: '' });
+}
+
+// ---------------- 发送时裁剪旧楼层（省 token） ----------------
+// 酒馆生成拦截器（manifest.generate_interceptor）：每次组装提示词前调用，coreChat 是这次发给模型的消息副本。
+// 已经被剧情历史（区间摘要 / 单层补记）覆盖、且不在最近 N 层里的消息，从副本里去掉；聊天界面的正文一个字不动。
+// 剧情历史没在注入（记忆关闭 / 还没有任何区间摘要）时绝不裁，避免把唯一的信息源删掉。
+let lastPromptTrim = null;
+const msgKey = (m) => (m ? [m.send_date || '', m.is_user ? 1 : 0, m.name || '', m.swipe_id == null ? 0 : m.swipe_id].join('|') : '');
+globalThis.serendipityPromptTrim = async function (coreChat) {
+    try {
+        if (!settings || !settings.memoryEnabled || settings.trimPrompt === false) return;
+        if (!Array.isArray(coreChat) || !coreChat.length || !Array.isArray(chat)) return;
+        const hist = Array.isArray(settings.charHistory) ? settings.charHistory : [];
+        if (!hist.some(h => h && h.from != null && h.text)) return;
+        const keep = Math.max(5, Math.min(500, Math.floor(Number(settings.trimKeepFloors) || 30)));
+        const floors = summaryFloors();
+        if (floors.length <= keep) return;
+        const dropKeys = new Set(), keepKeys = new Set();
+        floors.forEach((f, k) => {
+            const old = k < floors.length - keep && f.status === 'done';
+            for (let i = f.first; i <= f.last; i++) if (chat[i]) (old ? dropKeys : keepKeys).add(msgKey(chat[i]));
+        });
+        for (const k of keepKeys) dropKeys.delete(k); // 身份键撞车时宁可不裁
+        if (!dropKeys.size) return;
+        let n = 0;
+        for (let i = coreChat.length - 1; i >= 0; i--) {
+            if (dropKeys.has(msgKey(coreChat[i]))) { coreChat.splice(i, 1); n++; }
+        }
+        lastPromptTrim = { at: Date.now(), dropped: n, keep };
+        if (n) console.log('[Serendipity] 发送时裁掉 ' + n + ' 条已摘要的旧消息（保留最近 ' + keep + ' 层原文）');
+        renderTrimState();
+    } catch (e) {
+        console.warn('[Serendipity] 裁剪旧楼层失败，本次按原样发送：', e);
+    }
+};
+function renderTrimState() {
+    const el = $('#st-serendipity .st-sd__trim-state');
+    if (!el.length || !settings) return;
+    $('#st-serendipity .st-sd__trim-toggle').prop('checked', settings.trimPrompt !== false);
+    const inp = $('#st-serendipity .st-sd__trim-keep');
+    if (inp.length && document.activeElement !== inp[0]) inp.val(settings.trimKeepFloors || 30);
+    el.text(lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息') : '');
 }
 
 // ---------------- 开屏动画 ----------------
