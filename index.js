@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.11.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.11.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -4869,6 +4869,19 @@ function buildRecallItems() {
             body: s.text,
             dayLabel: '前情摘要 ' + range,
         }));
+    }
+    // 剧情历史全部层级 + 日记：分层压缩后注入里只剩概要，原始细节靠这里按语义召回「慢慢想起来」
+    for (const h of (Array.isArray(settings.charHistory) ? settings.charHistory : [])) if (h && h.id && h.text) {
+        const manual = h.from == null && h.to == null;
+        const range = manual ? '手动补记' : ('第' + h.from + '–' + h.to + '楼');
+        items.push(recallItem('summary', h.id, '[剧情历史] ' + range + '：' + h.text, manual ? 'A' : '', h.day, '', { tag: manual ? '手动补记' : '剧情历史', body: h.text, dayLabel: range }));
+    }
+    for (const c of (Array.isArray(settings.charChapters) ? settings.charChapters : [])) if (c && c.id && c.text) {
+        const range = '第' + c.from + '–' + c.to + '楼';
+        items.push(recallItem('summary', c.id, '[剧情概要·' + (HIST_LEVEL_NAMES[c.level] || '章') + '] ' + range + '：' + c.text, '', c.dayTo, '', { tag: '剧情概要', body: c.text, dayLabel: range }));
+    }
+    for (const d of (Array.isArray(settings.diary) ? settings.diary : [])) if (d && d.id && d.text) {
+        items.push(recallItem('summary', d.id, '[日记] 第' + d.day + '天：' + d.text, '', d.day, '', { tag: '日记', body: d.text, dayLabel: '第' + d.day + '天日记' }));
     }
     return items;
 }
