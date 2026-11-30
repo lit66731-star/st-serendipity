@@ -25,9 +25,10 @@ import { hasMemoryForSource, commitSummary } from './src/summary-commit.js';
 import { migrateToPermanentMemory, normalizePermanentMemory, memoryDaysAgo, fadeProgress, isFuzzy } from './src/permanent-memory.js';
 import { mountInkFx } from './src/ink-fx.js';
 import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
+import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.9.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.9.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -725,6 +726,7 @@ function ensureGlobalPrefs(g) {
     g.shared.blockedWords = normalizeWordList(g.shared.blockedWords);
     g.shared.censorEnabled = g.shared.censorEnabled !== false;
     if (typeof g.shared.theme !== 'string') g.shared.theme = 'quiet';
+    g.shared.introOff = g.shared.introOff === true; // 开屏动画：true = 用户点过「不再播放」
     if (!g.charPrefs || typeof g.charPrefs !== 'object' || Array.isArray(g.charPrefs)) g.charPrefs = {};
     return g;
 }
@@ -4249,6 +4251,7 @@ function renderMemories() {
     renderSummaryStatus();
 
     $('#st-serendipity .st-sd__mem-toggle').prop('checked', !!settings.memoryEnabled);
+    syncIntroToggle();
     renderStoryTime();
     renderWorldSelect();
     updateInjectHint();
@@ -6204,6 +6207,12 @@ function buildPanel() {
           <button type="button" class="st-sd__reset">清空本聊天数据</button>
         </div>
         <div class="st-sd__hint">备份是一个 JSON 文件，包含全部聊天的记忆、时间轴、人物等数据以及屏蔽词、指令，不含 API Key；换设备或重装前可先导出。</div>
+        <div class="st-sd__sec"><b>05</b><h3>界面</h3><i></i></div>
+        <div class="st-sd__toolbar">
+          <label class="st-sd__switch"><input type="checkbox" class="st-sd__intro-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">打开面板时播放开屏动画（每次刷新页面后播一次）</span>
+          <button type="button" class="st-sd__intro-preview">预览</button>
+        </div>
       </div>
 
       <div class="st-sd__pane" data-pane="summary" style="display:none">
@@ -6512,6 +6521,12 @@ function bindPanelEvents() {
 
     // 关闭
     panel.find('.st-sd__close').on('click', () => togglePanel(false));
+    // 开屏动画：开关 + 预览
+    panel.on('change', '.st-sd__intro-toggle', function () {
+        sharedPrefs().introOff = !this.checked;
+        saveSettings();
+    });
+    panel.on('click', '.st-sd__intro-preview', () => showIntro(true));
 
     // 模型管理页：子导航切换（视图重建式渲染，切换时按子视图刷一次）
     const showModelView = (name) => {
@@ -7419,6 +7434,35 @@ function fitPanelToViewport() {
     panel.css({ top: '', bottom: '', left: '', right: '', width: '', maxWidth: '', maxHeight: '' });
 }
 
+// ---------------- 开屏动画 ----------------
+// 每次刷新页面后第一次打开面板时播放一次；「不再播放」永久关闭（记忆页 05 界面可重新打开 / 预览）；系统「减少动态效果」时不播
+let introShownThisSession = false;
+function showIntro(force) {
+    const root = document.getElementById('st-serendipity');
+    if (!root || !globalSettings) return;
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!force && (introShownThisSession || sharedPrefs().introOff || reduce)) return;
+    introShownThisSession = true;
+    const lite = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || window.innerWidth < 700;
+    playIntro(root, {
+        name: activeChar || '',
+        day: settings ? settings.storyDay : null,
+        place: settings ? settings.storyLocation : '',
+        version: VERSION,
+        reduce,
+        lite,
+        onDisable: () => {
+            sharedPrefs().introOff = true;
+            saveSettings();
+            syncIntroToggle();
+            toastr.info('开屏动画已关闭，可在「记忆」页「05 界面」里重新打开');
+        },
+    });
+}
+function syncIntroToggle() {
+    $('#st-serendipity .st-sd__intro-toggle').prop('checked', !(globalSettings && sharedPrefs().introOff));
+}
+
 function togglePanel(force) {
     const panel = $('#st-serendipity');
     if (!panel.length) return;
@@ -7437,6 +7481,7 @@ function togglePanel(force) {
         renderCharBinding();
         renderRecall();
         requestAnimationFrame(() => { moveTabInk(true); moveSubInk(false); }); // 面板刚显示时页签才有宽度，下一帧对齐墨线
+        showIntro(false);
     } else {
         panel.hide();
     }

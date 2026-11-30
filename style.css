@@ -313,7 +313,7 @@
 }
 
 /* 次级操作：直角细线框，悬停描墨 */
-.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more, .st-sd__recall-rebuild {
+.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more, .st-sd__recall-rebuild, .st-sd__intro-preview {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -329,7 +329,7 @@
     box-sizing: border-box;
     transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
-.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover, .st-sd__recall-rebuild:hover {
+.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover, .st-sd__recall-rebuild:hover, .st-sd__intro-preview:hover {
     border-color: var(--sd-text);
     color: var(--sd-text) !important;
 }
@@ -2458,7 +2458,7 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 #st-serendipity .st-sd__summarize, #st-serendipity .st-sd__inject-world, #st-serendipity .st-sd__check-run, #st-serendipity .st-sd__check-fix,
 #st-serendipity .st-sd__add-note, #st-serendipity .st-sd__add-word, #st-serendipity .st-sd__add-instr, #st-serendipity .st-sd__api-save, #st-serendipity .st-sd__embed-api-save,
 #st-serendipity .st-sd__world-add, #st-serendipity .st-sd__fore-add, #st-serendipity .st-sd__axis-save, #st-serendipity .st-sd__recall-run, #st-serendipity .st-sd__npc-add, #st-serendipity .st-sd__sl-add,
-#st-serendipity .st-sd__export, #st-serendipity .st-sd__read-chat, #st-serendipity .st-sd__single-summary, #st-serendipity .st-sd__check-clear, #st-serendipity .st-sd__hist-more, #st-serendipity .st-sd__recall-rebuild,
+#st-serendipity .st-sd__export, #st-serendipity .st-sd__read-chat, #st-serendipity .st-sd__single-summary, #st-serendipity .st-sd__check-clear, #st-serendipity .st-sd__hist-more, #st-serendipity .st-sd__recall-rebuild, #st-serendipity .st-sd__intro-preview,
 #st-serendipity .st-sd__rel-add {
     height: 28px;
     padding: 0 12px;
@@ -2693,4 +2693,118 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
     #st-serendipity .st-sd__rail-node { left: -19px; }
     #st-serendipity .st-sd__tl-item::before { left: -17px; }
     #st-serendipity .st-sd__fore-note { padding-left: 0; }
+}
+
+.st-sd__pane[data-pane="memory"] .st-sd__intro-preview { margin-left: auto; }
+
+/* ==========================================================================
+   开屏动画：星盘徽章一笔笔画出 + 粒子汇聚 + 标题逐字浮现 + 引文 + 发丝进度条
+   ========================================================================== */
+.st-sd__intro {
+    position: absolute;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--sd-bg);
+    cursor: pointer;
+    overflow: hidden;
+    user-select: none;
+    animation: st-sd-fade 0.35s ease;
+    transition: opacity 0.6s ease;
+}
+.st-sd__intro.is-out { opacity: 0; pointer-events: none; }
+.st-sd__intro-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.st-sd__intro-top {
+    position: absolute;
+    top: 24px;
+    left: 32px;
+    right: 32px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 9px var(--sd-mono);
+    letter-spacing: 0.3em;
+    color: var(--sd-text-2) !important;
+    opacity: 0;
+    animation: st-sd-intro-fade 0.8s 0.2s forwards;
+}
+.st-sd__intro-top span { color: var(--sd-text-2) !important; }
+.st-sd__intro-top i { flex: 1; height: 1px; background: var(--sd-border); }
+.st-sd__intro-stage { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; transition: transform 0.6s cubic-bezier(.6,.05,.2,1); }
+.st-sd__intro.is-out .st-sd__intro-stage { transform: scale(1.06); }
+
+.st-sd__intro-emblem { width: min(210px, 52vw); height: auto; overflow: visible; }
+.st-sd__intro-emblem circle, .st-sd__intro-emblem path { fill: none; stroke: var(--sd-text); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.st-sd__intro-emblem .halo { stroke: var(--sd-border-2); stroke-dasharray: 1 5; }
+.st-sd__intro-emblem .thin { stroke: var(--sd-text-2); }
+.st-sd__intro-emblem .star { stroke: var(--sd-text-2); }
+.st-sd__intro-emblem .route { stroke: var(--sd-text-3); }
+.st-sd__intro-emblem .draw { stroke-dasharray: 100; stroke-dashoffset: 100; animation: st-sd-intro-draw 1.1s cubic-bezier(.6,.05,.2,1) forwards; }
+.st-sd__intro-emblem .t { opacity: 0; animation: st-sd-intro-fade 0.3s forwards; }
+.st-sd__intro-emblem .d { stroke: none; fill: var(--sd-text); opacity: 0; animation: st-sd-intro-fade 0.3s forwards; }
+.st-sd__intro-emblem .spin { transform-box: view-box; transform-origin: 120px 120px; animation: st-sd-intro-spin 40s linear infinite; }
+.st-sd__intro-emblem .orbit { transform-box: view-box; transform-origin: 120px 120px; opacity: 0; animation: st-sd-intro-fade 0.6s 1.2s forwards, st-sd-intro-spin 9s linear infinite; }
+.st-sd__intro-emblem .orbit circle { fill: var(--sd-bg); }
+.st-sd__intro-emblem .o2 { animation-duration: 0.6s, 14s; animation-direction: normal, reverse; }
+.st-sd__intro-emblem .o3 { animation-duration: 0.6s, 21s; }
+.st-sd__intro-emblem .roman { fill: var(--sd-text); stroke: none; font: 400 15px var(--sd-serif); letter-spacing: 0.14em; opacity: 0; animation: st-sd-intro-fade 0.8s 1.3s forwards; }
+
+.st-sd__intro-title { margin-top: 22px; font: italic 400 26px/1 var(--sd-serif); letter-spacing: 0.02em; color: var(--sd-text) !important; transition: letter-spacing 0.6s cubic-bezier(.6,.05,.2,1); }
+.st-sd__intro.is-out .st-sd__intro-title { letter-spacing: 0.18em; }
+.st-sd__intro-title span { display: inline-block; color: var(--sd-text) !important; opacity: 0; transform: translateY(8px); animation: st-sd-intro-up 0.7s cubic-bezier(.2,.7,.2,1) forwards; }
+.st-sd__intro-sub { margin-top: 10px; font-size: 9.5px; letter-spacing: 0.42em; color: var(--sd-text-2) !important; opacity: 0; animation: st-sd-intro-fade 0.8s 1.25s forwards; }
+.st-sd__intro-quote { margin-top: 22px; opacity: 0; animation: st-sd-intro-fade 1s 1.5s forwards; }
+.st-sd__intro-quote p { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0; font: 13px/1.6 var(--sd-serif); letter-spacing: 0.16em; color: var(--sd-text) !important; }
+.st-sd__intro-quote p::before, .st-sd__intro-quote p::after { content: ""; width: 22px; height: 1px; background: var(--sd-border-2); }
+.st-sd__intro-quote em { display: block; margin-top: 6px; font: italic 10px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text-3) !important; }
+.st-sd__intro-story { display: flex; align-items: center; gap: 10px; margin-top: 18px; font: 9px var(--sd-mono); letter-spacing: 0.22em; color: var(--sd-text-2) !important; opacity: 0; animation: st-sd-intro-fade 0.8s 1.8s forwards; }
+.st-sd__intro-story i { width: 4px; height: 4px; border: 1px solid var(--sd-text-3); transform: rotate(45deg); }
+
+.st-sd__intro-progress { position: absolute; bottom: 64px; left: 50%; width: min(300px, 70%); transform: translateX(-50%); opacity: 0; animation: st-sd-intro-fade 0.6s 0.25s forwards; }
+.st-sd__intro-bar { position: relative; height: 1px; background: var(--sd-border); }
+.st-sd__intro-bar b { position: absolute; left: 0; top: 0; height: 1px; width: 0; background: var(--sd-text); }
+.st-sd__intro-bar b::after { content: ""; position: absolute; right: -3px; top: -3px; width: 5px; height: 5px; border: 1px solid var(--sd-text); background: var(--sd-bg); transform: rotate(45deg); }
+.st-sd__intro-bar s { position: absolute; top: -3px; width: 1px; height: 7px; margin-left: -1px; background: var(--sd-border-2); text-decoration: none; }
+.st-sd__intro-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.st-sd__intro-step { font: 11px var(--sd-serif); letter-spacing: 0.3em; color: var(--sd-text) !important; min-width: 3em; text-align: left; }
+.st-sd__intro-steps { font: 8.5px var(--sd-mono); letter-spacing: 0.2em; color: var(--sd-text-3) !important; }
+.st-sd__intro-pct { font: 9px var(--sd-mono); letter-spacing: 0.1em; color: var(--sd-text-2) !important; min-width: 3em; text-align: right; }
+
+.st-sd__intro-ctrl { position: absolute; bottom: 22px; right: 32px; display: flex; gap: 18px; opacity: 0; animation: st-sd-intro-fade 0.6s 0.6s forwards; }
+.st-sd__intro-ctrl button {
+    border: none;
+    border-bottom: 1px dashed var(--sd-border-2);
+    border-radius: 0;
+    background: transparent;
+    padding: 1px 0;
+    font: 9.5px var(--sd-mono);
+    letter-spacing: 0.16em;
+    color: var(--sd-text-3) !important;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+}
+.st-sd__intro-ctrl .st-sd__intro-skip { color: var(--sd-text) !important; border-bottom-color: var(--sd-text); }
+.st-sd__intro-ctrl button:hover { color: var(--sd-text) !important; border-bottom-color: var(--sd-text); }
+
+@keyframes st-sd-intro-draw { to { stroke-dashoffset: 0; } }
+@keyframes st-sd-intro-fade { to { opacity: 1; } }
+@keyframes st-sd-intro-up { to { opacity: 1; transform: none; } }
+@keyframes st-sd-intro-spin { to { transform: rotate(360deg); } }
+
+/* 手机：紧凑一些，隐藏阶段总览 */
+.st-sd__intro.is-lite .st-sd__intro-top { left: 18px; right: 18px; top: 18px; }
+.st-sd__intro.is-lite .st-sd__intro-title { font-size: 22px; margin-top: 18px; }
+.st-sd__intro.is-lite .st-sd__intro-quote p { font-size: 12px; letter-spacing: 0.1em; }
+.st-sd__intro.is-lite .st-sd__intro-steps { display: none; }
+.st-sd__intro.is-lite .st-sd__intro-progress { bottom: 56px; }
+.st-sd__intro.is-lite .st-sd__intro-ctrl { right: 50%; transform: translateX(50%); bottom: 18px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .st-sd__intro, .st-sd__intro * { animation: none !important; transition: none !important; }
+    .st-sd__intro-top, .st-sd__intro-progress, .st-sd__intro-ctrl, .st-sd__intro-sub, .st-sd__intro-quote, .st-sd__intro-story,
+    .st-sd__intro-title span, .st-sd__intro-emblem .t, .st-sd__intro-emblem .d, .st-sd__intro-emblem .orbit, .st-sd__intro-emblem .roman { opacity: 1 !important; transform: none !important; }
+    .st-sd__intro-emblem .draw { stroke-dashoffset: 0 !important; }
 }
