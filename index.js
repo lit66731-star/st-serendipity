@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.13.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.14.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -368,6 +368,7 @@ function freshCharSettings() {
         autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
+        autoFloorSummary: true, // 每轮结束后自动给最新一层写摘要（走「摘要」任务模型）
         trimPrompt: true,       // 发送时裁掉已被剧情历史覆盖的旧楼层（只裁发给模型的副本，聊天正文不动）
         trimKeepFloors: 30,     // 裁剪时保留最近多少层原文
         pinnedFacts: [],        // 永不遗忘清单 [{ id, text, day, time, src, srcIdx, srcSig, manual }]：每轮必带，不参与压缩
@@ -2536,6 +2537,7 @@ function reconcileWithChat() {
     dropStale(settings.permanentMemories);
     dropStale(settings.timeline);
     dropStale(settings.pinnedFacts);
+    dropStale(settings.charHistory); // 每层摘要记了来源：这层被重说 / 删除 / 编辑后撤掉，下一轮按新内容重写
     // 结构化状态来源失效：人物实体 / 关系线历史条目（P1）只标「待核对」不删除，
     // 避免重roll/删除一条消息连带抹掉其它轮次合并进同一实体的字段或整条关系线的 append-only 历史。
     if (Array.isArray(settings.entities)) {
@@ -3317,7 +3319,8 @@ function historyUnits() {
     for (const c of chapters) for (const id of (c.srcIds || [])) covered.add(id);
     const units = [];
     for (const e of historySegments()) if (!covered.has(e.id)) units.push({ ...e, level: 0 });
-    for (const c of chapters) if (!covered.has(c.id)) units.push(c);
+    const spans = historySegments().filter(e => !e.floor);
+    for (const c of chapters) if (!covered.has(c.id) && !spans.some(r => r.from <= c.from && r.to >= c.to)) units.push(c);
     return units.sort((x, y) => x.from - y.from || (y.level || 0) - (x.level || 0));
 }
 // 某层还没被合并的单元（level 0 = 段）
@@ -3978,8 +3981,9 @@ function summaryFloors() {
     rounds.forEach((g, rIdx) => {
         const first = g[0].i;
         const last = g[g.length - 1].i;
-        const block = blocks.find(b => (b.from - 1) <= last && first <= (b.to - 1));
-        out.push({ index: rIdx, first, last, status: block ? 'done' : 'pending', blockId: block ? block.id : null });
+        const exact = blocks.find(b => b.from === first + 1 && b.to === last + 1);
+        const block = exact || blocks.find(b => (b.from - 1) <= last && first <= (b.to - 1));
+        out.push({ index: rIdx, first, last, status: block ? 'done' : 'pending', blockId: block ? block.id : null, exact: !!exact });
     });
     return out;
 }
@@ -4074,8 +4078,9 @@ function openFloorModal(floorIndex) {
         overlay.find('.st-sd__floor-modal-body').html(b && b.text ? '<pre class="st-sd__floor-summary">' + escapeHtml(b.text) + '</pre>' : '<div class="st-sd__floor-empty">该层暂无摘要。</div>');
     } else {
         overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-pending').text('未摘要');
-        overlay.find('.st-sd__floor-modal-body').html('<div class="st-sd__floor-empty">该层还未被总结（每满 100 层自动做一次区间摘要）。</div>');
+        overlay.find('.st-sd__floor-modal-body').html('<div class="st-sd__floor-empty">这一层还没有摘要。</div>');
     }
+    overlay.find('.st-sd__floor-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__floor-redo" data-floor="' + f.index + '">' + (f.exact ? '重新生成这一层' : '补记这一层') + '</button></div>');
     overlay.show();
 }
 
@@ -4137,6 +4142,83 @@ async function summarizeFloorDetail(text) {
     throw lastErr;
 }
 
+// 给一层写一条详细摘要（批量补记 / 每层自动 / 单层补记共用）。
+// 记下来源消息的身份键和内容签名：这层被重说 / 删除 / 编辑后，对账会自动撤掉这条，再按新内容重写。
+async function summarizeFloorEntry(floor) {
+    const items = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system && x.i >= floor.first && x.i <= floor.last);
+    if (!items.length) return null;
+    const st = settings;
+    const lastMsg = chat[floor.last];
+    const sigBefore = messageSig(lastMsg);
+    const contentBefore = contentSignature(lastMsg && lastMsg.mes);
+    const compBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('incremental_digest'));
+    const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
+    let summary;
+    if (chunks.length <= 1) summary = await summarizeFloorDetail(chunks[0] || '');
+    else {
+        const parts = await runCompressPool(chunks.map(c => () => summarizeFloorDetail(c)), COMPRESS_CONCURRENCY);
+        summary = await summarizeFloorDetail(parts.join('\n\n'));
+    }
+    if (settings !== st) return null; // 期间切换了聊天
+    const now = chat[floor.last];
+    if (!now || messageSig(now) !== sigBefore || contentSignature(now.mes) !== contentBefore) return null; // 期间这层被重说 / 编辑，丢弃，按新内容再写
+    const from = floor.first + 1, to = floor.last + 1;
+    settings.charHistory = settings.charHistory.filter(h => !(h && h.from === from && h.to === to)); // 同一层只留最新一条
+    const entry = { id: uid(), at: Date.now(), time: Date.now(), from, to, day: settings.storyDay, text: summary, floor: true, src: sigBefore, srcSig: contentBefore, srcIdx: floor.last, characterId: currentCharKey(), chatId: currentChatId() };
+    settings.charHistory.push(entry);
+    return entry;
+}
+
+// 每层自动摘要：每轮生成结束后，给最新完成的一层写摘要（先对账，重说过的层会先被撤掉再重写）
+let floorAutoBusy = false;
+async function maybeAutoFloorSummary() {
+    if (floorAutoBusy || !settings || settings.autoFloorSummary === false || !settings.memoryEnabled) return;
+    if (selected_group || !taskConfigured('incremental_digest')) return;
+    reconcileWithChat();
+    const floors = summaryFloors();
+    const f = floors[floors.length - 1];
+    if (!f || f.exact) return;
+    const last = chat[f.last];
+    if (!last || last.is_user) return;
+    floorAutoBusy = true;
+    const st = settings;
+    try {
+        const e = await summarizeFloorEntry(f);
+        if (e && settings === st) {
+            await saveSettingsImmediate();
+            updatePromptInjection();
+            renderSummaryStatus();
+            maybeRollupHistory();
+        }
+    } catch (err) {
+        console.warn('[Serendipity] 本层自动摘要失败（下一轮再试）：', err);
+    } finally {
+        floorAutoBusy = false;
+    }
+}
+
+// 单层补记 / 重新生成：只处理点开的这一层
+async function summarizeOneFloor(floorIndex) {
+    if (!taskConfigured('incremental_digest')) { toastr.warning('请先在「模型」页给「摘要」任务配好模型'); return; }
+    const f = summaryFloors().find(x => x.index === floorIndex);
+    if (!f) return;
+    const btn = $('#st-serendipity .st-sd__floor-redo');
+    btn.prop('disabled', true).text('正在生成…');
+    try {
+        const e = await summarizeFloorEntry(f);
+        if (!e) { toastr.warning('这一层在生成期间被修改了，请再试一次'); return; }
+        await saveSettingsImmediate();
+        updatePromptInjection();
+        renderSummaryStatus();
+        toastr.success('#' + String(floorIndex).padStart(3, '0') + ' 已写好摘要');
+        openFloorModal(floorIndex);
+    } catch (err) {
+        toastr.error('补记失败：' + safeErrorText(err));
+    } finally {
+        btn.prop('disabled', false);
+    }
+}
+
 // 批量补记：把还没摘要的楼层逐层总结，一层一条详细摘要写进 char history（从最早空档开始直到全部补完）
 async function summarizeAllFloors() {
     activateCharacter();
@@ -4151,21 +4233,8 @@ async function summarizeAllFloors() {
         while (true) {
             const floor = nextUnsummarizedFloor();
             if (!floor) break;
-            const items = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system && x.i >= floor.first && x.i <= floor.last);
-            if (items.length < 2) break; // 该层消息太少，跳过（单层至少用户+角色两条）
-
-            const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
-            let summary;
-            if (chunks.length <= 1) {
-                summary = await summarizeFloorDetail(chunks[0] || '');
-            } else {
-                const parts = await runCompressPool(chunks.map(c => () => summarizeFloorDetail(c)), COMPRESS_CONCURRENCY);
-                summary = await summarizeFloorDetail(parts.join('\n\n'));
-            }
-
-            const from = floor.first + 1;
-            const to = floor.last + 1;
-            settings.charHistory.push({ id: uid(), at: Date.now(), from, to, day: settings.storyDay, text: summary, characterId: currentCharKey(), chatId: currentChatId() });
+            const entry = await summarizeFloorEntry(floor);
+            if (!entry) break; // 这层没内容，或生成期间被修改
             // 推进压缩游标到本层最后一条消息：自动区间摘要会跳过已补过的楼层，不重复总结
             const lastSig = messageSig(chat[floor.last]);
             if (lastSig && lastSig !== '||0') settings.lastCompressToKey = lastSig;
@@ -6471,6 +6540,10 @@ function buildPanel() {
       <div class="st-sd__pane" data-pane="summary" style="display:none">
         <div class="st-sd__summary-status"></div>
         <div class="st-sd__toolbar st-sd__trim-row">
+          <label class="st-sd__switch"><input type="checkbox" class="st-sd__floorauto-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">每轮结束后自动给这一层写摘要（每轮多调用一次摘要模型）</span>
+        </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__trim-toggle"><span class="st-sd__switch-slider"></span></label>
           <span class="st-sd__label">发送时裁掉已摘要的旧楼层，保留最近</span>
           <input type="number" class="st-sd__trim-keep" min="5" max="500" step="1">
@@ -6869,6 +6942,7 @@ function bindPanelEvents() {
         maybeRollupHistory();
     });
     // 发送时裁剪旧楼层：开关 + 保留层数
+    panel.on('change', '.st-sd__floorauto-toggle', function () { settings.autoFloorSummary = this.checked; saveSettings(); });
     panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); });
     panel.on('change', '.st-sd__trim-keep', function () {
         let v = parseInt(this.value, 10);
@@ -6889,6 +6963,7 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__hist-card', function () { openBlockModal(String($(this).data('block'))); });
     panel.on('click', '.st-sd__hist-more', () => { summaryHistoryExpanded = !summaryHistoryExpanded; renderSummaryStatus(); });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
+    panel.on('click', '.st-sd__floor-redo', function () { summarizeOneFloor(parseInt($(this).attr('data-floor'), 10)); });
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
     // 日记：点书架上的书打开弹窗；弹窗关闭
     panel.on('click', '.st-sd__diary-book', function () {
@@ -7814,6 +7889,7 @@ function renderTrimState() {
     const ch = (Array.isArray(settings.charChapters) ? settings.charChapters : []);
     $('#st-serendipity .st-sd__hist-state').text('当前注入约 ' + block.length + ' 字' + (ch.length ? ' · 已合并 ' + ch.filter(c => c.level === 1).length + ' 章' + (ch.some(c => c.level > 1) ? ' / ' + ch.filter(c => c.level > 1).length + ' 卷' : '') : ''));
     $('#st-serendipity .st-sd__trim-toggle').prop('checked', settings.trimPrompt !== false);
+    $('#st-serendipity .st-sd__floorauto-toggle').prop('checked', settings.autoFloorSummary !== false);
     const inp = $('#st-serendipity .st-sd__trim-keep');
     if (inp.length && document.activeElement !== inp[0]) inp.val(settings.trimKeepFloors || 30);
     el.text(lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息') : '');
@@ -8318,6 +8394,7 @@ jQuery(async () => {
                     toastr.info('已达到自动记忆总结触发条件，请在 Serendipity 模型页为「记忆总结」任务绑定提供方与模型', undefined, { timeOut: 8000 });
                 }
             }
+            maybeAutoFloorSummary(); // 每层自动摘要：给刚完成的这一层写摘要
             maybeRollupHistory(); // 剧情历史超预算时把旧段合并成章/卷（没东西可合并时立即返回）
             maybeAutoCompress(); // 每100楼自动区间总结：总结若已同步置 isSummarizing 会自动跳过，总结没跑或已跑完才触发
         }, 200);
@@ -8333,6 +8410,7 @@ jQuery(async () => {
     const onMessageChanged = () => setTimeout(() => { if (settings) { activateCharacter(); reconcileWithChat(); } }, 100);
     eventSource.on(event_types.MESSAGE_DELETED, onMessageChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageChanged);
+    if (event_types.MESSAGE_EDITED) eventSource.on(event_types.MESSAGE_EDITED, onMessageChanged);
     // 切换聊天/角色后：切换到「该角色 + 该聊天」对应的数据（不同聊天界面各自独立）
     eventSource.on(event_types.CHAT_CHANGED, () => {
         // 语义召回块是上个聊天的资料，立刻清掉，免得新聊天第一次生成带着旧剧情
