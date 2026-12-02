@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.14.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.15.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -854,7 +854,7 @@ function activateCharacter() {
     // 旧版「按角色」存的数据 → 迁到「按角色+聊天」键下；仅当当前聊天有历史才迁，空的新对话不迁（避免旧记忆带进新对话）
     const dataKey = currentDataKey();
     if (dataKey && dataKey !== activeCharKey && !globalSettings.chars[dataKey] && globalSettings.chars[activeCharKey]) {
-        const hasHistory = Array.isArray(chat) && chat.some(m => m && typeof m.mes === 'string' && m.mes.trim() && !m.is_system);
+        const hasHistory = Array.isArray(chat) && chat.some(m => m && typeof m.mes === 'string' && m.mes.trim() && !isSysMsg(m));
         if (hasHistory) {
             globalSettings.chars[dataKey] = normalizeCharSettings(globalSettings.chars[activeCharKey]);
             delete globalSettings.chars[activeCharKey];
@@ -2630,7 +2630,7 @@ function hasUnsummarizedChat() {
     if (w == null || w < 0 || w >= chat.length) return true;
     for (let i = chat.length - 1; i > w; i--) {
         const m = chat[i];
-        if (m && !m.is_user && !m.is_system && typeof m.mes === 'string' && m.mes.trim()) return true;
+        if (m && !m.is_user && !isSysMsg(m) && typeof m.mes === 'string' && m.mes.trim()) return true;
     }
     return false;
 }
@@ -2639,7 +2639,7 @@ function hasUnsummarizedChat() {
 function pendingSummaryTokens() {
     if (!Array.isArray(chat) || chat.length < 2) return 0;
     const start = summaryBoundaryIndex();
-    return sumMessageTokens(chat.slice(Math.max(0, start)).map(m => ({ m })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system));
+    return sumMessageTokens(chat.slice(Math.max(0, start)).map(m => ({ m })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m)));
 }
 
 const SUMMARY_TRANSCRIPT_MAX = 24000; // 单次总结发给模型的对话字数默认上限（可在「记忆」页按模型上下文调整）
@@ -2665,7 +2665,7 @@ async function summarizeLastRound() {
     if (!taskConfigured('memory_summary')) return; // 未配置记忆总结模型：跳过本次总结，不回退聊天 API
 
     // 取「上次总结以来」的下一轮（用户+角色一组，开场白并进第一轮）：逐楼总结，一轮一条记忆
-    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     if (indexed.length < 2) return;
     const start = summaryBoundaryIndex();
     let rest = indexed.filter(x => x.i >= start);
@@ -2930,7 +2930,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
     const startIdx = startFloor - 1;
     const endIdx = endFloor - 1;
     const indexed = chat.map((m, i) => ({ m, i }))
-        .filter(x => x.i >= startIdx && x.i <= endIdx && x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+        .filter(x => x.i >= startIdx && x.i <= endIdx && x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     if (indexed.length < 2) { toastr.warning('该区间没有可总结的对话（至少需要两条非系统消息）'); return; }
 
     const groups = mode === 'per-round' ? groupIntoRounds(indexed) : [indexed];
@@ -3027,7 +3027,7 @@ function buildCompressTranscript(items, chunkMax, chunkMaxTokens) {
     for (const it of items) {
         const m = it && it.m;
         if (!m || typeof m.mes !== 'string') continue;
-        const label = m.is_system ? '系统' : (m.name || (m.is_user ? '用户' : '角色'));
+        const label = isSysMsg(m) ? '系统' : (m.name || (m.is_user ? '用户' : '角色'));
         const head = '【第' + ((it.i != null ? it.i : 0) + 1) + '楼】' + label + '：';
         const text = m.mes.trim();
         const bodyCap = Math.max(1, cap - countTokens(head).tokens - (tokMode ? TOKEN_EST.overheadPerMessage : 0));
@@ -3108,7 +3108,7 @@ function pendingCompressCount() {
         }
     }
     const indexed = chat.slice(compressStart, oldCount).map((m, i) => ({ m, i: i + compressStart }))
-        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     return groupIntoRounds(indexed).length;
 }
 
@@ -3147,7 +3147,7 @@ async function compressChatHistory() {
     }
 
     // 首楼开场白（第 0 条）永不纳入；占位/已隐藏的系统消息（is_system）也不纳入，只总结真正的旧对话
-    const indexedOld = chat.slice(compressStart, oldCount).map((m, i) => ({ m, i: i + compressStart })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    const indexedOld = chat.slice(compressStart, oldCount).map((m, i) => ({ m, i: i + compressStart })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     if (indexedOld.length < 2) { toastr.info('没有足够的旧消息可总结（上次压缩后还没有新的对话）'); return; }
 
     isCompressing = true;
@@ -3504,6 +3504,7 @@ function buildStorylineBlock() {
 
 // 把记忆 + 禁止词注入正文 prompt（IN_PROMPT：进入系统提示，正文生成时会被模型读取）
 function updatePromptInjection() {
+    if (settings && Array.isArray(chat) && chat.length) scheduleHideSync();
     // 记忆底层规则注入（记忆开启时常驻，让模型遵守剧情时间/事件/人物/世界状态的连续性规则）
     sdSetPrompt(
         'serendipity_memory_rules',
@@ -3975,7 +3976,7 @@ function charHistoryBlocks() {
 function summaryFloors() {
     const out = [];
     if (!Array.isArray(chat)) return out;
-    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+    const indexed = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     const rounds = groupIntoRounds(indexed);
     const blocks = (Array.isArray(settings.charHistory) ? settings.charHistory : []).filter(b => b.from != null && b.to != null);
     rounds.forEach((g, rIdx) => {
@@ -4145,7 +4146,7 @@ async function summarizeFloorDetail(text) {
 // 给一层写一条详细摘要（批量补记 / 每层自动 / 单层补记共用）。
 // 记下来源消息的身份键和内容签名：这层被重说 / 删除 / 编辑后，对账会自动撤掉这条，再按新内容重写。
 async function summarizeFloorEntry(floor) {
-    const items = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system && x.i >= floor.first && x.i <= floor.last);
+    const items = chat.map((m, i) => ({ m, i })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m) && x.i >= floor.first && x.i <= floor.last);
     if (!items.length) return null;
     const st = settings;
     const lastMsg = chat[floor.last];
@@ -4411,7 +4412,7 @@ async function diaryChunk(text) {
 // 把 [startIdx, endIdx] 的消息总结成一条日记正文；内容太少返回 null
 async function generateDiaryEntry(day, startIdx, endIdx) {
     const items = chat.slice(startIdx, endIdx + 1).map((m, i) => ({ m, i: i + startIdx }))
-        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !x.m.is_system);
+        .filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m));
     if (items.length < 2) return null;
     const compBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('incremental_digest'));
     const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
@@ -5439,7 +5440,7 @@ function purgeSemanticCollectionLater(collectionId) {
 // 近期对话 → 干净文本（去掉 <think> 和 HTML 标签；重新生成/滑动时最后一条是即将被替换的旧回复，不算）
 function recentChatTexts(n, genType) {
     if (!Array.isArray(chat)) return [];
-    let msgs = chat.filter(m => m && typeof m.mes === 'string' && m.mes.trim() && !m.is_system);
+    let msgs = chat.filter(m => m && typeof m.mes === 'string' && m.mes.trim() && !isSysMsg(m));
     if ((genType === 'regenerate' || genType === 'swipe') && msgs.length && !msgs[msgs.length - 1].is_user) msgs = msgs.slice(0, -1);
     return msgs.slice(-n).map(m => m.mes
         .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
@@ -5451,7 +5452,7 @@ function recentChatTexts(n, genType) {
 // 最新一条用户消息（关键词通道的查询词；没有用户消息时退回最新一条）
 function latestUserText(genType) {
     if (!Array.isArray(chat)) return '';
-    let msgs = chat.filter(m => m && typeof m.mes === 'string' && m.mes.trim() && !m.is_system);
+    let msgs = chat.filter(m => m && typeof m.mes === 'string' && m.mes.trim() && !isSysMsg(m));
     if ((genType === 'regenerate' || genType === 'swipe') && msgs.length && !msgs[msgs.length - 1].is_user) msgs = msgs.slice(0, -1);
     const last = msgs.slice(-2).reverse().find(m => m.is_user) || msgs[msgs.length - 1];
     if (!last) return '';
@@ -5523,7 +5524,7 @@ function semanticQueryText(genType) {
 function recentEntityIds() {
     const ids = new Set();
     if (!Array.isArray(chat)) return [...ids];
-    const recent = chat.filter(m => m && typeof m.mes === 'string' && !m.is_system).slice(-8).map(m => m.mes).join('\n');
+    const recent = chat.filter(m => m && typeof m.mes === 'string' && !isSysMsg(m)).slice(-8).map(m => m.mes).join('\n');
     for (const e of settings.entities) {
         if (e.name && recent.includes(e.name)) ids.add(e.id);
     }
@@ -6545,9 +6546,10 @@ function buildPanel() {
         </div>
         <div class="st-sd__toolbar st-sd__trim-row">
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__trim-toggle"><span class="st-sd__switch-slider"></span></label>
-          <span class="st-sd__label">发送时裁掉已摘要的旧楼层，保留最近</span>
+          <span class="st-sd__label">摘要后隐藏旧楼层，只发最近</span>
           <input type="number" class="st-sd__trim-keep" min="5" max="500" step="1">
           <span class="st-sd__label">层原文</span>
+          <button type="button" class="st-sd__unhide-all" title="把插件隐藏的旧楼层全部恢复显示，并关闭自动隐藏">取消隐藏</button>
           <span class="st-sd__trim-state"></span>
         </div>
         <div class="st-sd__toolbar st-sd__trim-row">
@@ -6943,13 +6945,22 @@ function bindPanelEvents() {
     });
     // 发送时裁剪旧楼层：开关 + 保留层数
     panel.on('change', '.st-sd__floorauto-toggle', function () { settings.autoFloorSummary = this.checked; saveSettings(); });
-    panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); });
+    panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); syncHiddenFloors(); });
+    panel.on('click', '.st-sd__unhide-all', async function () {
+        settings.trimPrompt = false;
+        saveSettings();
+        await syncHiddenFloors(); // 关闭后同步会把插件隐藏的全部恢复
+        renderTrimState();
+        renderLedger();
+        toastr.success('已恢复显示所有被插件隐藏的旧楼层，自动隐藏已关闭');
+    });
     panel.on('change', '.st-sd__trim-keep', function () {
         let v = parseInt(this.value, 10);
         if (isNaN(v)) v = 30;
         settings.trimKeepFloors = Math.max(5, Math.min(500, v));
         this.value = settings.trimKeepFloors;
         saveSettings();
+        syncHiddenFloors();
     });
     // 批量补记：调 API 逐层把未摘要的楼层补成详细摘要（一层一条）
     panel.find('.st-sd__single-summary').on('click', summarizeAllFloors);
@@ -7841,10 +7852,58 @@ function renderLedger() {
     const rows = LEDGER_LABELS.map(([k, label]) => ({ label, n: sdPromptLedger[k] || 0 })).filter(r => r.n > 0);
     const total = rows.reduce((a, r) => a + r.n, 0);
     const max = Math.max(1, ...rows.map(r => r.n));
-    const trim = lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息，保留最近 ' + lastPromptTrim.keep + ' 层原文') : ('正文：保留最近 ' + (settings.trimKeepFloors || 30) + ' 层原文' + (settings.trimPrompt === false ? '（裁剪已关闭）' : ''));
+    const hid = hiddenCount();
+    const trim = hid ? ('正文：已隐藏 ' + hid + ' 条已摘要的旧消息，只发最近 ' + (settings.trimKeepFloors || 30) + ' 层原文')
+        : ('正文：保留最近 ' + (settings.trimKeepFloors || 30) + ' 层原文' + (settings.trimPrompt === false ? '（自动隐藏已关闭）' : '（还没有可隐藏的已摘要旧楼层）'));
     $('#st-serendipity .st-sd__ledger-total').text('约 ' + total + ' 字 / 轮');
     el.html((rows.length ? rows.map(r => '<div class="st-sd__ledger-row"><span>' + r.label + '</span><i><b style="width:' + (r.n / max * 100).toFixed(1) + '%"></b></i><em>' + r.n + '</em></div>').join('') : '<div class="st-sd__floor-empty">还没有注入内容。</div>')
         + '<div class="st-sd__ledger-foot">' + escapeHtml(trim) + '。中文约 1 字 ≈ 1 token；聊天正文由酒馆另算。</div>');
+}
+
+// ---------------- 摘要后隐藏旧楼层（和 Anima / 柏宝书 / Horae 同一思路） ----------------
+// 已经有摘要、又不在最近 N 层里的旧楼层，打上酒馆的「隐藏」标记（is_system=true，等同 /hide）：酒馆组装提示词时直接跳过它们。
+// 原文一个字不删，随时可 /unhide 或点「取消隐藏」恢复。我们自己隐藏的消息另记 extra.sd_hidden，
+// 这样楼层编号不会因为隐藏而错位，也不会误动用户自己 /hide 过的消息。
+function isSysMsg(m) { return !!(m && m.is_system && !(m.extra && m.extra.sd_hidden)); }
+function hiddenCount() { return Array.isArray(chat) ? chat.filter(m => m && m.extra && m.extra.sd_hidden).length : 0; }
+function setMesDom(i, hidden) { try { $('#chat .mes[mesid="' + i + '"]').attr('is_system', String(!!hidden)); } catch (_) { /* 忽略 */ } }
+let hideSyncBusy = false, hideSyncTimer = 0;
+function scheduleHideSync() {
+    if (hideSyncTimer) clearTimeout(hideSyncTimer);
+    hideSyncTimer = setTimeout(() => { hideSyncTimer = 0; syncHiddenFloors(); }, 400);
+}
+async function syncHiddenFloors() {
+    if (!settings || !Array.isArray(chat) || !chat.length || selected_group || hideSyncBusy) return;
+    hideSyncBusy = true;
+    const st = settings;
+    try {
+        const on = !!settings.memoryEnabled && settings.trimPrompt !== false;
+        const keep = Math.max(5, Math.min(500, Math.floor(Number(settings.trimKeepFloors) || 30)));
+        const floors = summaryFloors();
+        let changed = 0;
+        floors.forEach((f, k) => {
+            const shouldHide = on && f.status === 'done' && k < floors.length - keep;
+            for (let i = f.first; i <= f.last; i++) {
+                const m = chat[i];
+                if (!m || isSysMsg(m)) continue; // 真正的系统消息 / 用户自己 /hide 的，不动
+                if (shouldHide) {
+                    if (i === 0 && !m.is_user) continue; // 开场白不隐藏
+                    if (!m.is_system) { m.is_system = true; m.extra = m.extra || {}; m.extra.sd_hidden = true; setMesDom(i, true); changed++; }
+                } else if (m.extra && m.extra.sd_hidden) {
+                    m.is_system = false; delete m.extra.sd_hidden; setMesDom(i, false); changed++;
+                }
+            }
+        });
+        if (changed && settings === st) {
+            await saveChatConditional();
+            renderTrimState();
+            renderLedger();
+        }
+    } catch (e) {
+        console.warn('[Serendipity] 同步隐藏旧楼层失败：', e);
+    } finally {
+        hideSyncBusy = false;
+    }
 }
 
 // ---------------- 发送时裁剪旧楼层（省 token） ----------------
@@ -7892,7 +7951,8 @@ function renderTrimState() {
     $('#st-serendipity .st-sd__floorauto-toggle').prop('checked', settings.autoFloorSummary !== false);
     const inp = $('#st-serendipity .st-sd__trim-keep');
     if (inp.length && document.activeElement !== inp[0]) inp.val(settings.trimKeepFloors || 30);
-    el.text(lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息') : '');
+    const hid = hiddenCount();
+    el.text(hid ? ('已隐藏 ' + hid + ' 条旧消息') : (lastPromptTrim ? ('上次发送裁掉 ' + lastPromptTrim.dropped + ' 条旧消息') : ''));
 }
 
 // ---------------- 开屏动画 ----------------
@@ -8419,6 +8479,7 @@ jQuery(async () => {
         setTimeout(() => {
             activateCharacter();
             updatePromptInjection();
+            scheduleHideSync();
             applyCensorAll();
             renderMemories();
             renderTimeAxis();

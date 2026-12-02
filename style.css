@@ -313,7 +313,7 @@
 }
 
 /* 次级操作：直角细线框，悬停描墨 */
-.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more, .st-sd__recall-rebuild, .st-sd__intro-preview, .st-sd__floor-redo {
+.st-sd__export, .st-sd__read-chat, .st-sd__single-summary, .st-sd__check-clear, .st-sd__hist-more, .st-sd__recall-rebuild, .st-sd__intro-preview, .st-sd__floor-redo, .st-sd__unhide-all {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -329,7 +329,7 @@
     box-sizing: border-box;
     transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
-.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover, .st-sd__recall-rebuild:hover, .st-sd__intro-preview:hover, .st-sd__floor-redo:hover {
+.st-sd__export:hover, .st-sd__read-chat:hover, .st-sd__check-clear:hover, .st-sd__hist-more:hover, .st-sd__recall-rebuild:hover, .st-sd__intro-preview:hover, .st-sd__floor-redo:hover, .st-sd__unhide-all:hover {
     border-color: var(--sd-text);
     color: var(--sd-text) !important;
 }
@@ -2846,3 +2846,4 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 .st-sd__floor-redo-row { display: flex; justify-content: flex-end; margin-top: 12px; }
 #st-serendipity .st-sd__floor-redo { height: 26px; padding: 0 12px; font-size: 11px; }
 .st-sd__floor-redo:disabled { opacity: .5; cursor: default; }
+#st-serendipity .st-sd__unhide-all { height: 24px; padding: 0 10px; font-size: 10.5px; }
