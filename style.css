@@ -2919,3 +2919,7 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 #st-serendipity .st-sd__place-pick { height: 24px; padding: 0 6px; border: 1px solid var(--sd-border-2); border-radius: 0; background: var(--sd-surface); color: var(--sd-text) !important; font-size: 10.5px; outline: none; }
 #st-serendipity .st-sd__place-merge-btn { height: 24px; padding: 0 10px; border: 1px solid var(--sd-text); border-radius: 0; background: transparent; color: var(--sd-text) !important; font-size: 10.5px; cursor: pointer; }
 #st-serendipity .st-sd__place-merge-btn:hover { background: var(--sd-text); color: var(--sd-bg) !important; }
+
+/* 地图拖动：不让浏览器接管手势（下拉刷新、页面滚动链），地图区域内的滚动只属于地图 */
+.st-sd__map-stage { touch-action: none; overscroll-behavior: contain; }
+.st-sd__pane[data-pane="map"] { overscroll-behavior: contain; }

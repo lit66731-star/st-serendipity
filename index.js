@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -4629,6 +4629,13 @@ function mapClamp() {
     mapCam.cx = Math.max(half, Math.min(1 - half, mapCam.cx));
     mapCam.cy = Math.max(half, Math.min(1 - half, mapCam.cy));
 }
+// 拖动 / 滚轮会高频触发：把同一帧内的多次变化合并成一次 viewBox 更新，避免卡顿
+let mapRafId = 0, mapRafStage = null;
+function mapScheduleApply(stageEl) {
+    mapRafStage = stageEl;
+    if (mapRafId) return;
+    mapRafId = requestAnimationFrame(() => { mapRafId = 0; mapApplyCam(mapRafStage); });
+}
 function mapApplyCam(stageEl) {
     const svg = stageEl && stageEl.querySelector('svg.st-sd__map-svg');
     if (!svg) return;
@@ -4641,6 +4648,9 @@ function mapApplyCam(stageEl) {
     if (!svg.__panBound) {
         svg.__panBound = true;
         let drag = null;
+        // 手机上拖地图时，阻止浏览器把它当成「下拉刷新」或页面滚动（这就是拖动时整个酒馆被刷新的原因）
+        const stopGesture = (e) => { if (e.cancelable) e.preventDefault(); };
+        svg.addEventListener('touchmove', stopGesture, { passive: false });
         svg.addEventListener('wheel', (e) => {
             e.preventDefault();
             const r = svg.getBoundingClientRect();
@@ -4650,9 +4660,12 @@ function mapApplyCam(stageEl) {
             mapCam.z = mapCam.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2);
             mapClamp();
             mapCam.cx = px; mapCam.cy = py; mapClamp();
-            mapApplyCam(svg.parentNode);
+            mapScheduleApply(svg.parentNode);
         }, { passive: false });
-        svg.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapCam.cx, cy: mapCam.cy, moved: false }; });
+        svg.addEventListener('pointerdown', (e) => {
+            drag = { x: e.clientX, y: e.clientY, cx: mapCam.cx, cy: mapCam.cy, moved: false, id: e.pointerId };
+            try { svg.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ }
+        });
         svg.addEventListener('pointermove', (e) => {
             if (!drag) return;
             const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -4661,9 +4674,13 @@ function mapApplyCam(stageEl) {
             const r = svg.getBoundingClientRect();
             mapCam.cx = drag.cx - dx / r.width / mapCam.z;
             mapCam.cy = drag.cy - dy / r.height / mapCam.z;
-            mapApplyCam(svg.parentNode);
+            mapScheduleApply(svg.parentNode);
         });
-        const end = () => { if (drag && drag.moved) mapPanAt = Date.now(); drag = null; };
+        const end = (e) => {
+            if (drag && drag.moved) mapPanAt = Date.now();
+            if (drag && e && drag.id != null) { try { svg.releasePointerCapture(drag.id); } catch (_) { /* 忽略 */ } }
+            drag = null;
+        };
         svg.addEventListener('pointerup', end);
         svg.addEventListener('pointercancel', end);
     }
@@ -4671,7 +4688,7 @@ function mapApplyCam(stageEl) {
 function mapZoomStep(kind, stageEl) {
     if (kind === 'reset') mapCam = { z: 1, cx: 0.5, cy: 0.5 };
     else mapCam.z = mapCam.z * (kind === 'in' ? 1.4 : 1 / 1.4);
-    mapApplyCam(stageEl);
+    mapScheduleApply(stageEl);
 }
 let globeHandle = null;
 
