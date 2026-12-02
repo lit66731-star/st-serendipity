@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.16.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.17.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -368,6 +368,9 @@ function freshCharSettings() {
         autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
+        storyWeather: '',       // 当前天气（取自每轮总结的【天气】）
+        dayWeather: {},         // 每一天的天气 { 天数: 天气 }，写日记抬头用
+        userRelation: { stage: '未表白', label: '', day: null, manual: false }, // 角色与用户的当前关系：只看有没有明确表白，不看好感度
         cleanForSummary: true,  // 摘要前剔除思维链 / 状态栏 / HTML（只影响发给摘要模型的文本）
         cleanTags: CLEAN_TAGS_DEFAULT, // 要整块剔除的标签（逗号分隔，可自行增减）
         autoFloorSummary: true, // 每轮结束后自动给最新一层写摘要（走「摘要」任务模型）
@@ -1566,6 +1569,7 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
             '【世界状态】当前累计的世界状态，严格写成「类别：内容；类别：内容」单行（类别取：物品/日程，内容用顿号分隔；某类别无内容或未变化写「无」，需要清空某类写「空」）',
             '【关系变化】本轮人物关系是否发生明确变化；没有写「无」，有则严格写成「A→B|变化|变化前|变化后|好感变化|当前态度|原因|事件|第X天」单行（A→B=谁对谁；变化如「好感上升/关系升温/产生信任」；好感变化如「+10」「-5」，写不出写「无」；当前态度写不出写「无」；原因与事件写具体剧情；第X天为该变化发生的剧情天数）',
             '【剧情线】当前各剧情线的进展，每条写成「线名|类型|状态|目标|当前进展」一段，多条用「；」分隔；没有明确剧情线写「无」（类型取：主线/支线/感情线/伏笔线；状态取：进行中/已结束/搁置；线名要稳定一致，同一条线每次沿用同一个名字）',
+            '【关系阶段】' + (userName || '用户') + '与' + (charName || '角色') + '目前的关系，严格写成「阶段|称谓」。阶段只能取：未表白（还没有人明确表白；称谓写实际关系，如陌生人/朋友/暧昧）、已表白（有一方明确表白且对方接受；称谓如恋人）、表白被拒、已分手。只看双方是否有过明确的表白，不要根据好感度、亲密举动、暗示来判断；本段没有新的表白或分手就沿用「' + relationText() + '」，不要改动',
             '【永记】本段出现的、以后无论过多久都绝不能忘的关键事实（重大转折、确认的关系、生死、重要承诺与约定、纪念日、身份秘密、世界规则），每条一句话并写明第几天，多条用「；」分隔；日常琐事不算，没有写「无」',
         ].join('\n'),
         prompt: transcript,
@@ -2035,6 +2039,44 @@ function extractItems(text) {
     return out;
 }
 // 从总结结果里解析【纪念日】行 → { name, reason } | null
+// 周几：从时间文本里取（「周二」「星期三」）
+function weekdayOf(text) {
+    const m = String(text || '').match(/(?:周|星期)([一二三四五六日天])/);
+    return m ? '周' + (m[1] === '天' ? '日' : m[1]) : '';
+}
+// 【天气】解析：「无」/空 = 未提及
+function extractWeather(text) {
+    const m = String(text || '').match(/【天气】\s*([^\n]+)/);
+    const v = m && m[1] ? m[1].trim().replace(/[。.]$/, '') : '';
+    return (!v || v === '无' || v === '未提及') ? '' : v.slice(0, 12);
+}
+// 角色与用户的关系阶段：只看有没有明确表白
+const RELATION_STAGES = ['未表白', '已表白', '表白被拒', '已分手'];
+function extractRelationStage(text) {
+    const m = String(text || '').match(/【关系阶段】\s*([^\n]+)/);
+    if (!m || !m[1]) return null;
+    const raw = m[1].trim();
+    if (!raw || raw === '无') return null;
+    const parts = raw.split(/[|｜]/).map(x => x.trim());
+    const stage = RELATION_STAGES.find(x => parts[0] === x || parts[0].startsWith(x));
+    if (!stage) return null;
+    return { stage, label: (parts[1] && parts[1] !== '无' ? parts[1] : '').slice(0, 10) };
+}
+// 合并：用户手动改过的，模型不覆盖；已表白后不会被「未表白」倒退回去（只有「已分手」能改变）
+function applyRelationStage(next) {
+    const cur = settings.userRelation || (settings.userRelation = { stage: '未表白', label: '', day: null, manual: false });
+    if (!next || cur.manual) return false;
+    if (cur.stage === '已表白' && next.stage === '未表白') return false;
+    if (cur.stage === next.stage && (!next.label || cur.label === next.label)) return false;
+    settings.userRelation = { stage: next.stage, label: next.label || cur.label || '', day: settings.storyDay, manual: false };
+    return true;
+}
+function relationText() {
+    const r = settings.userRelation;
+    if (!r || !r.stage) return '';
+    return r.stage + (r.label ? '（' + r.label + '）' : '');
+}
+
 // 【永记】解析：按「；」拆条，去掉「无」
 function extractPinned(text) {
     const m = String(text).match(/【永记】\s*([^\n]+)/);
@@ -2844,6 +2886,10 @@ async function summarizeLastRound() {
             applyRelationshipChange(extractRelationshipChange(result), sigBefore, lastIdx, srcSig);
             // 剧情线：解析并按线名合并（新线追加、已有线更新状态/进展）
             applyStorylines(extractStorylines(result), sigBefore, lastIdx, srcSig);
+            // 天气 / 关系阶段：天气记到当天，关系只在出现明确表白或分手时变化
+            const wx = extractWeather(result);
+            if (wx) { settings.storyWeather = wx; if (settings.storyDay != null) { settings.dayWeather = settings.dayWeather || {}; settings.dayWeather[settings.storyDay] = wx; } }
+            applyRelationStage(extractRelationStage(result));
             // 永不遗忘：模型挑出的关键事实，去重后存进清单，每轮必带
             applyPinned(extractPinned(result), sigBefore, lastIdx, srcSig);
             // 角色实体自动登记（开关开启时）：优先用【人物档案】带出年龄/简介/身份域；模型没输出该行时退回只登记【在场人物】名字
@@ -3559,9 +3605,10 @@ function updatePromptInjection() {
 
     // 结构化时间轴注入（一行极简锚点，让模型知道当前第X天/年月日几时几分/地点，保持时间一致）
     const hasAxis = settings.storyDay != null || settings.storyTime || settings.storyLocation;
-    const axisLine = hasAxis
-        ? '当前剧情时间：第' + (settings.storyDay != null ? settings.storyDay : '?') + '天' + (settings.storyTime ? ' · ' + settings.storyTime : '') + (settings.storyLocation ? ' · ' + settings.storyLocation : '')
-        : '';
+    const relLine = relationText();
+    const axisLine = (hasAxis
+        ? '当前剧情时间：第' + (settings.storyDay != null ? settings.storyDay : '?') + '天' + (settings.storyTime ? ' · ' + settings.storyTime : '') + (settings.storyLocation ? ' · ' + settings.storyLocation : '') + (settings.storyWeather ? ' · ' + settings.storyWeather : '')
+        : '') + (relLine && hasAxis ? '\n当前关系：' + relLine + '（以是否明确表白为准，不因好感度改变）' : '');
     sdSetPrompt(
         'serendipity_time',
         axisLine ? '[Serendipity 当前时间]\n' + axisLine + '\n请在后续生成中与这个时间保持一致，不要随意跳转；若剧情需要推进时间，请自然推进。' : '',
@@ -3953,6 +4000,11 @@ function renderStoryTime() {
                 <input type="text" class="st-sd__story-e-loc" placeholder="地点" value="${escapeHtml(settings.storyLocation || '')}" spellcheck="false">
                 <input type="text" class="st-sd__story-e-period" placeholder="时段（可选）" value="${escapeHtml(settings.storyPeriod || '')}" spellcheck="false">
             </div>
+            <div class="st-sd__story-edit-row">
+                <input type="text" class="st-sd__story-e-weather" placeholder="天气" value="${escapeHtml(settings.storyWeather || '')}" spellcheck="false">
+                <select class="st-sd__story-e-relstage">${RELATION_STAGES.map(x => '<option value="' + x + '"' + (((settings.userRelation || {}).stage || '未表白') === x ? ' selected' : '') + '>' + x + '</option>').join('')}</select>
+                <input type="text" class="st-sd__story-e-rellabel" placeholder="称谓（如 朋友 / 恋人）" value="${escapeHtml((settings.userRelation || {}).label || '')}" spellcheck="false">
+            </div>
             <div class="st-sd__story-edit-actions">
                 <button type="button" class="st-sd__story-save">保存</button>
                 <button type="button" class="st-sd__story-cancel">取消</button>
@@ -3979,7 +4031,7 @@ function renderStoryTime() {
         ? '<strong>第 ' + day + ' 天</strong>'
         : '<strong class="is-text">' + escapeHtml(time) + '</strong>';
     const sub = day != null && time ? '<div class="st-sd__story-clock">' + escapeHtml(time) + '</div>' : '';
-    const metaParts = [period, settings.storyLocation].filter(Boolean);
+    const metaParts = [weekdayOf(time), settings.storyWeather, settings.storyLocation, period].filter(Boolean);
     const metaHtml = metaParts.length
         ? '<div class="st-sd__story-meta">' + metaParts.map(x => '<span>' + escapeHtml(x) + '</span>').join('') + '</div>'
         : '';
@@ -3988,7 +4040,10 @@ function renderStoryTime() {
         ? `<div class="st-sd__jump"><div class="st-sd__jump-text">待确认：时间想从第 ${pj.from} 天跳到第 ${pj.day} 天${pj.location ? '（' + escapeHtml(pj.location) + '）' : ''}，尚未生效</div>
             <div class="st-sd__jump-btns"><button class="st-sd__jump-ok">采用</button><button class="st-sd__jump-no">忽略</button></div></div>`
         : '';
-    el.html(eyebrow + icon + '<div class="st-sd__story-hero">' + hero + '</div>' + sub + metaHtml + jumpHtml);
+    const rel = settings.userRelation || {};
+    const relHtml = '<div class="st-sd__story-rel is-' + (rel.stage === '已表白' ? 'yes' : rel.stage === '未表白' ? 'no' : 'other') + '"><b>关系</b><span>' + escapeHtml(relationText() || '未表白') + '</span>'
+        + (rel.day != null && rel.stage !== '未表白' ? '<em>第 ' + rel.day + ' 天</em>' : '') + '<small>以是否表白为准</small></div>';
+    el.html(eyebrow + icon + '<div class="st-sd__story-hero">' + hero + '</div>' + sub + metaHtml + relHtml + jumpHtml);
 }
 
 // 剧情历史区块（char history）：每 100 层一段详细摘要（新→旧）+ 手动补记（from/to 为空）
@@ -4396,7 +4451,10 @@ function openDiaryModal(diaryId) {
     if (!d) return;
     overlay.find('.st-sd__diary-modal-day').text('DIARY · DAY ' + (d.day != null ? String(d.day).padStart(3, '0') : '???'));
     overlay.find('.st-sd__diary-modal-title').text('第 ' + (d.day != null ? d.day : '?') + ' 天');
-    overlay.find('.st-sd__diary-modal-body').html(d.text ? '<pre class="st-sd__diary-text">' + escapeHtml(d.text) + '</pre>' : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
+    const head = [d.weekday, d.weather, d.place].filter(Boolean).map(x => '<span>' + escapeHtml(x) + '</span>').join('');
+    overlay.find('.st-sd__diary-modal-body').html(d.text
+        ? (head ? '<div class="st-sd__diary-head">' + head + '</div>' : '') + '<div class="st-sd__diary-text">' + escapeHtml(d.text).replace(/\n+/g, '</p><p>').replace(/^/, '<p>').replace(/$/, '</p>') + '</div>'
+        : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
     overlay.show();
 }
 function closeDiaryModal() {
@@ -4405,19 +4463,21 @@ function closeDiaryModal() {
 }
 
 // 调摘要 API 把一天内容写成一条叙事日记（带重试）
-async function diaryChunk(text) {
+async function diaryChunk(text, who) {
+    const me = (who && who.char) || '角色', you = (who && who.user) || '你';
     const systemPrompt = [
-        '你是剧情记录助手。请把下面这一天发生的剧情写成一条日记。',
+        '你就是「' + me + '」。请以' + me + '的第一人称，写下今天的日记，写给自己看。',
         '要求：',
-        '1. 只输出日记正文，不要任何解释、客套、序号或标记，也不要重复写「第 X 天」标题。',
-        '2. 用第三人称叙述，按时间先后，详细记录这一天发生的关键事件、对话要点、人物动作与情绪、关系变化、约定/伏笔、地点/物品等。',
-        '3. 语言自然、连贯，像一篇真正的日记。',
+        '1. 只输出日记正文，不要标题、日期、星号、序号，也不要任何解释。',
+        '2. 用「我」写，称呼对方为「' + you + '」或「你」；只写' + me + '亲眼见到、亲耳听到、亲身感受到的，不要写' + me + '不可能知道的事。',
+        '3. 口吻就是' + me + '平时说话的口吻，像真人写日记：挑今天最在意的一两件事，写下当时的心情和想法，不要流水账。',
+        '4. 篇幅短：150～300 字，一到两段。',
     ].join('\n');
     let lastErr;
     for (let attempt = 1; attempt <= 5; attempt++) {
         try {
             const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
-            const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+            const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim().slice(0, 700);
             if (!out) throw new Error('日记生成返回空内容');
             return out;
         } catch (e) {
@@ -4441,9 +4501,14 @@ async function generateDiaryEntry(day, startIdx, endIdx) {
     if (items.length < 2) return null;
     const compBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('incremental_digest'));
     const chunks = buildCompressTranscript(items, COMPRESS_CHUNK_MAX, compBudget.maxChunk);
-    if (chunks.length <= 1) return diaryChunk(chunks[0] || '');
-    const parts = await runCompressPool(chunks.map(c => () => diaryChunk(c)), COMPRESS_CONCURRENCY);
-    return diaryChunk(parts.join('\n\n'));
+    const who = {
+        char: (items.find(x => !x.m.is_user && x.m.name) || {}).m ? items.find(x => !x.m.is_user && x.m.name).m.name : (activeChar || ''),
+        user: (items.find(x => x.m.is_user && x.m.name) || {}).m ? items.find(x => x.m.is_user && x.m.name).m.name : '',
+    };
+    if (chunks.length <= 1) return diaryChunk(chunks[0] || '', who);
+    // 一天太长要分段时，先分段做要点（便宜），最后只写一篇日记
+    const parts = await runCompressPool(chunks.map(c => () => compressChunkRetry(c)), COMPRESS_CONCURRENCY);
+    return diaryChunk(parts.join('\n\n'), who);
 }
 
 // 天数推进时：把刚结束的那天挂到待写日记队列
@@ -4464,7 +4529,14 @@ async function processPendingDiary() {
     try {
         const text = await generateDiaryEntry(p.day, p.startIdx, p.endIdx);
         if (text) {
-            settings.diary.push({ id: uid(), day: p.day, text, at: Date.now() });
+            const dayItems = settings.timeline.filter(t => t && t.day === p.day);
+            const lastOfDay = dayItems[dayItems.length - 1] || {};
+            settings.diary.push({
+                id: uid(), day: p.day, text, at: Date.now(),
+                weekday: weekdayOf(lastOfDay.time) || weekdayOf(settings.storyTime),
+                weather: (settings.dayWeather && settings.dayWeather[p.day]) || '',
+                place: lastOfDay.location || '',
+            });
             toastr.info('已为第 ' + p.day + ' 天写了一条日记');
         }
         settings.diaryPending = null;
@@ -7331,6 +7403,13 @@ function bindPanelEvents() {
         settings.storyTime = (panel.find('.st-sd__story-e-time').val() || '').trim();
         settings.storyLocation = (panel.find('.st-sd__story-e-loc').val() || '').trim();
         settings.storyPeriod = (panel.find('.st-sd__story-e-period').val() || '').trim();
+        settings.storyWeather = (panel.find('.st-sd__story-e-weather').val() || '').trim();
+        if (settings.storyWeather && settings.storyDay != null) { settings.dayWeather = settings.dayWeather || {}; settings.dayWeather[settings.storyDay] = settings.storyWeather; }
+        const stg = panel.find('.st-sd__story-e-relstage').val() || '未表白';
+        const lab = (panel.find('.st-sd__story-e-rellabel').val() || '').trim();
+        const old = settings.userRelation || {};
+        // 手动改过关系就锁定，模型不再覆盖；改回「未表白」且称谓为空 = 交还给模型判断
+        settings.userRelation = { stage: stg, label: lab, day: (old.stage === stg ? old.day : settings.storyDay), manual: !(stg === '未表白' && !lab) };
         storyEditing = false;
         saveSettings();
         refreshLocalChecks();

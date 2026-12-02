@@ -2850,3 +2850,20 @@ button.st-sd__sl-status--paused { border-style: dotted; border-color: var(--sd-w
 .st-sd__clean-tags { flex: 1; min-width: 0; font-family: var(--sd-mono) !important; }
 #st-serendipity .st-sd__clean-tags { height: 26px; padding: 0 8px; font-size: 10.5px; border: 1px solid var(--sd-border-2); border-radius: 0; outline: none; box-sizing: border-box; }
 #st-serendipity .st-sd__clean-tags:focus { border-color: var(--sd-text); }
+
+/* 日记：抬头（周几 · 天气 · 地点）+ 手写感正文 */
+.st-sd__diary-head { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 12px; font: 10.5px var(--sd-mono); letter-spacing: 0.12em; color: var(--sd-text-2) !important; }
+.st-sd__diary-head span { color: var(--sd-text-2) !important; }
+.st-sd__diary-head span + span::before { content: ""; display: inline-block; width: 3px; height: 3px; margin-right: 10px; border: 1px solid var(--sd-text-3); transform: rotate(45deg) translateY(-2px); }
+.st-sd__diary-text p { margin: 0 0 0.9em; text-indent: 2em; }
+.st-sd__diary-text p:last-child { margin-bottom: 0; }
+/* 记忆页：关系行 */
+.st-sd__story-rel { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--sd-border); }
+.st-sd__story-rel b { font: 400 8.5px var(--sd-mono); letter-spacing: 0.2em; color: var(--sd-text-3) !important; }
+.st-sd__story-rel span { font: 400 13px var(--sd-serif); letter-spacing: 0.06em; color: var(--sd-text) !important; padding: 1px 8px; border: 1px solid var(--sd-text); }
+.st-sd__story-rel.is-no span { border-style: dashed; border-color: var(--sd-border-2); color: var(--sd-text-2) !important; }
+.st-sd__story-rel.is-other span { border-style: dotted; border-color: var(--sd-warn); color: var(--sd-warn) !important; }
+.st-sd__story-rel em { font: normal 9px var(--sd-mono); letter-spacing: 0.1em; color: var(--sd-text-3) !important; }
+.st-sd__story-rel small { margin-left: auto; font-size: 9.5px; color: var(--sd-text-3) !important; }
+.st-sd__story-e-weather, .st-sd__story-e-relstage, .st-sd__story-e-rellabel { height: 28px; padding: 0 9px; font-size: 11px; border: 1px solid var(--sd-border-2); border-radius: 0; background: var(--sd-surface); color: var(--sd-text) !important; outline: none; box-sizing: border-box; min-width: 0; flex: 1; }
+.st-sd__story-e-weather:focus, .st-sd__story-e-relstage:focus, .st-sd__story-e-rellabel:focus { border-color: var(--sd-text); }
