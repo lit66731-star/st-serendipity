@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.5'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.6'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1732,7 +1732,7 @@ function worldStateLines(byCat) {
 // 把当前关系线渲染成紧凑文本（供总结锚点与正文注入复用）
 function relationshipCurrentText() {
     return settings.relationshipLines.filter(l => !l.needsReview).map(l =>
-        resolveEntityRef(l.a).display + '→' + resolveEntityRef(l.b).display + '：关系 ' + (l.current.relationship || '未知')
+        resolveEntityRef(l.a).display + '→' + resolveEntityRef(l.b).display + '：关系 ' + lineRelationText(l)
         + (l.current.affection ? '，好感 ' + l.current.affection : '')
         + (l.current.attitude ? '，态度 ' + l.current.attitude : '')
     ).join('\n');
@@ -1873,7 +1873,7 @@ function findRelationshipLine(a, b) {
 function applyRelationshipChange(ch, src, srcIdx, srcSig) {
     if (!ch || !ch.a || !ch.b) return;
     const line = findRelationshipLine(nameToRef(ch.a), nameToRef(ch.b));
-    if (ch.to) line.current.relationship = ch.to;
+    if (ch.to && !isUserCharLine(line)) line.current.relationship = ch.to; // 用户与角色的关系以时间卡为准，不让总结的旧文字覆盖
     // 好感：总结给的是本轮增减量（如 +10 / -5），累加成总好感；写不成数字的文字描述则直接作为当前好感
     if (ch.affection) {
         const dm = String(ch.affection).replace(/[＋]/g, '+').replace(/[－−–]/g, '-').match(/^\s*([+-]?\d+)\s*(?:点|分)?\s*$/);
@@ -2077,6 +2077,17 @@ function relationText() {
     const r = settings.userRelation;
     if (!r || !r.stage) return '';
     return r.stage + (r.label ? '（' + r.label + '）' : '');
+}
+// 「你」与当前角色之间的关系线：关系文字只认时间卡的「角色与用户关系」，人物面板与时间卡始终一致
+function isUserCharLine(l) {
+    if (!l || !activeChar) return false;
+    const other = l.a === '你' ? l.b : (l.b === '你' ? l.a : null);
+    return other != null && resolveEntityRef(other).name === activeChar;
+}
+// 关系线上显示的关系文字：用户与角色 → 时间卡阶段；其他人物 → 关系线自己的文字
+function lineRelationText(l) {
+    if (isUserCharLine(l)) return relationText() || '未表白';
+    return (l && l.current && l.current.relationship) || '未知';
 }
 
 // 【永记】解析：按「；」拆条，去掉「无」
@@ -3523,7 +3534,7 @@ function buildRelationshipBlock() {
 
     // 当前关系：始终注入
     const cur = lines.map(l => {
-        let s = resolveEntityRef(l.a).display + ' → ' + resolveEntityRef(l.b).display + '：关系 ' + (l.current.relationship || '未知');
+        let s = resolveEntityRef(l.a).display + ' → ' + resolveEntityRef(l.b).display + '：关系 ' + lineRelationText(l);
         if (l.current.affection) s += '，好感 ' + l.current.affection;
         if (l.current.attitude) s += '，态度 ' + l.current.attitude;
         return s;
@@ -5156,7 +5167,7 @@ function buildRecallItems() {
     for (const l of settings.relationshipLines) if (l && l.id) {
         const a = resolveEntityRef(l.a).display;
         const b = resolveEntityRef(l.b).display;
-        const cur = (l.current.relationship || '未知') + (l.current.affection ? '，好感' + l.current.affection : '') + (l.current.attitude ? '，态度' + l.current.attitude : '');
+        const cur = lineRelationText(l) + (l.current.affection ? '，好感' + l.current.affection : '') + (l.current.attitude ? '，态度' + l.current.attitude : '');
         items.push(recallItem('relation', l.id, '[关系] ' + a + ' → ' + b + '：' + cur, '', null, '', { tag: '关系', body: a + ' → ' + b + '：' + cur }));
     }
     for (const f of settings.foreshadows) if (f && f.id && f.status !== '已回收') {
@@ -6074,7 +6085,7 @@ function renderRelationship() {
             + '<button type="button" class="st-sd__rel-del" data-id="' + l.id + '">删除</button>'
             + '</div>';
         let relBody = '<div class="st-sd__rel-chips">'
-            + '<span class="st-sd__rel-chip"><em>关系</em>' + escapeHtml(l.current.relationship || '未知') + '</span>'
+            + '<span class="st-sd__rel-chip"><em>关系</em>' + escapeHtml(lineRelationText(l)) + '</span>'
             + (l.current.affection ? '<span class="st-sd__rel-chip' + affClass(l.current.affection) + '"><em>好感</em>' + escapeHtml(l.current.affection) + '</span>' : '')
             + (l.current.attitude ? '<span class="st-sd__rel-chip"><em>态度</em>' + escapeHtml(l.current.attitude) + '</span>' : '')
             + '</div>';
@@ -6179,7 +6190,7 @@ function exportMemories() {
     lines.push('========== 情感线 / 关系轨迹 ==========');
     if (settings.relationshipLines.length) {
         for (const l of settings.relationshipLines) {
-            lines.push(resolveEntityRef(l.a).display + ' → ' + resolveEntityRef(l.b).display + '：关系 ' + (l.current.relationship || '未知')
+            lines.push(resolveEntityRef(l.a).display + ' → ' + resolveEntityRef(l.b).display + '：关系 ' + lineRelationText(l)
                 + (l.current.affection ? '，好感 ' + l.current.affection : '')
                 + (l.current.attitude ? '，态度 ' + l.current.attitude : ''));
             const hist = l.history.slice().sort((a, b) => (a.day == null ? 1 : 0) - (b.day == null ? 1 : 0) || (a.day || 0) - (b.day || 0));
@@ -7483,6 +7494,7 @@ function bindPanelEvents() {
         updatePromptInjection();
         renderMemories();
         renderTimeAxis();
+        renderRelationship();
         toastr.success('已保存剧情时间');
     });
 
