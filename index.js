@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.3'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -4575,25 +4575,67 @@ async function processPendingDiary() {
 // ---------------- 地图（地点自动布局） ----------------
 // 时间轴里每个地点的到访记录（按时间轴顺序），当前地点即使还没进时间轴也算一次
 // 地点归并：把「门口 / 楼下 / 房间内」这类同一地方的小位置，归并到一个大地点名下（设置里的 placeAlias 记录「小名 → 大名」）
+// 只表示「位置」、不是地点本身的词：门口、楼下、房间内……这些会自动归到前面最近的主地点名下
+const SUB_LOCATION_WORDS = ['门口', '门外', '门前', '门边', '门廊', '楼下', '楼上', '楼梯', '房间', '房内', '屋内', '屋里', '屋子', '房里', '卧室', '客厅', '厨房', '浴室', '卫生间', '洗手间', '阳台', '走廊', '大厅', '前厅', '餐厅', '书房', '床边', '床上', '沙发', '院子', '院里', '后院', '前院', '电梯', '地下室', '阁楼', '窗边', '角落', '楼道'];
+function isSubLocationName(n) { return SUB_LOCATION_WORDS.some(w => n.indexOf(w) >= 0); }
+// 手动归并优先（placeAlias），其次按名字自动归并（见 mapVisits 里的 autoParent）
 function canonPlace(name) {
     const a = (settings && settings.placeAlias) || {};
     let x = String(name || ''), guard = 0;
     while (a[x] && a[x] !== x && guard++ < 8) x = a[x];
     return x;
 }
+// 某个主地点下，按名字自动归入的子位置（用于弹窗展示）
+function mapAutoKids(name) {
+    const out = [];
+    const tl = Array.isArray(settings.timeline) ? settings.timeline : [];
+    const seen = new Set();
+    for (const t of tl) {
+        const raw = t && typeof t.location === 'string' ? t.location.trim() : '';
+        if (!raw || seen.has(raw)) continue;
+        seen.add(raw);
+        if (canonPlace(raw) === raw && raw !== name && (isSubLocationName(raw) || (name.length >= 2 && raw.indexOf(name) >= 0))) {
+            out.push(raw);
+        }
+    }
+    return out;
+}
 function mapVisits() {
     const by = new Map();
     const order = [];
     const tl = (Array.isArray(settings.timeline) ? settings.timeline : []).map((t, i) => ({ t, i })).filter(x => x.t);
     tl.sort((a, b) => ((a.t.day != null ? a.t.day : 1e9) - (b.t.day != null ? b.t.day : 1e9)) || (a.i - b.i)); // 按天排，同一天保持原顺序
+    // 第一遍：按时间顺序找出「主地点」，并确定每个子位置归属哪个主地点
+    const seq = tl.map(({ t }) => canonPlace(typeof t.location === 'string' ? t.location.trim() : '')).filter(Boolean);
+    const uniq = Array.from(new Set(seq));
+    // 主地点：不是位置词、也不包含别的地点名（「渡口码头」包含「渡口」，所以它不是主地点）
+    const mains = uniq.filter(n => !isSubLocationName(n) && !uniq.some(m => m !== n && m.length >= 2 && n.indexOf(m) >= 0));
+    const autoParent = new Map();
+    // 名字里含着某个主地点名的（渡口码头 → 渡口），归到那个主地点
+    for (const n of uniq) {
+        if (mains.indexOf(n) >= 0) continue;
+        const host = mains.filter(m => m.length >= 2 && n.indexOf(m) >= 0).sort((x, y) => y.length - x.length)[0];
+        if (host) autoParent.set(n, host);
+    }
+    // 其余的位置词（门口、楼下……）：归到时间顺序上前面最近的主地点
+    let lastMain = null;
+    for (const n of seq) {
+        if (mains.indexOf(n) >= 0) { lastMain = n; continue; }
+        if (autoParent.has(n)) continue;
+        if (lastMain && lastMain !== n) autoParent.set(n, lastMain);
+    }
+    const resolve = (raw) => {
+        const m = canonPlace(raw);
+        return autoParent.has(m) ? autoParent.get(m) : m;
+    };
     for (const { t } of tl) {
-        const name = canonPlace(typeof t.location === 'string' ? t.location.trim() : '');
+        const name = resolve(typeof t.location === 'string' ? t.location.trim() : '');
         if (!name) continue;
         if (!by.has(name)) by.set(name, []);
         by.get(name).push({ day: t.day, time: t.time || '', period: t.period || '', event: t.event || '' });
         order.push(name);
     }
-    const here = canonPlace(typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '');
+    const here = resolve(typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '');
     if (here && !by.has(here)) { by.set(here, [{ day: settings.storyDay, time: settings.storyTime || '', period: settings.storyPeriod || '', event: '（当前所在）' }]); order.push(here); }
     return { by, order, here };
 }
@@ -4619,77 +4661,6 @@ function rebuildMap() {
 }
 
 let mapView = 'map';      // 'map' 平面地图 | 'globe' 地球
-// 平面地图的镜头：z=倍率，cx/cy=镜头中心（占整张图的比例 0~1）
-let mapCam = { z: 1, cx: 0.5, cy: 0.5 };
-let mapPanAt = 0;          // 最近一次拖动结束的时间，用来避免拖完地图误触地点
-const MAP_ZOOM_MIN = 1, MAP_ZOOM_MAX = 4;
-function mapClamp() {
-    mapCam.z = Math.max(MAP_ZOOM_MIN, Math.min(MAP_ZOOM_MAX, mapCam.z));
-    const half = 0.5 / mapCam.z;
-    mapCam.cx = Math.max(half, Math.min(1 - half, mapCam.cx));
-    mapCam.cy = Math.max(half, Math.min(1 - half, mapCam.cy));
-}
-// 拖动 / 滚轮会高频触发：把同一帧内的多次变化合并成一次 viewBox 更新，避免卡顿
-let mapRafId = 0, mapRafStage = null;
-function mapScheduleApply(stageEl) {
-    mapRafStage = stageEl;
-    if (mapRafId) return;
-    mapRafId = requestAnimationFrame(() => { mapRafId = 0; mapApplyCam(mapRafStage); });
-}
-function mapApplyCam(stageEl) {
-    const svg = stageEl && stageEl.querySelector('svg.st-sd__map-svg');
-    if (!svg) return;
-    const vb = (svg.getAttribute('viewBox') || '0 0 640 400').split(/\s+/).map(Number);
-    const W = vb[2], H = vb[3];
-    mapClamp();
-    const vw = W / mapCam.z, vh = H / mapCam.z;
-    svg.setAttribute('viewBox', [(mapCam.cx * W - vw / 2).toFixed(2), (mapCam.cy * H - vh / 2).toFixed(2), vw.toFixed(2), vh.toFixed(2)].join(' '));
-    svg.setAttribute('data-zoom', mapCam.z.toFixed(2));
-    if (!svg.__panBound) {
-        svg.__panBound = true;
-        let drag = null;
-        // 手机上拖地图时，阻止浏览器把它当成「下拉刷新」或页面滚动（这就是拖动时整个酒馆被刷新的原因）
-        const stopGesture = (e) => { if (e.cancelable) e.preventDefault(); };
-        svg.addEventListener('touchmove', stopGesture, { passive: false });
-        svg.addEventListener('wheel', (e) => {
-            e.preventDefault();
-            const r = svg.getBoundingClientRect();
-            const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-            const vb2 = svg.getAttribute('viewBox').split(/\s+/).map(Number);
-            const px = (vb2[0] + fx * vb2[2]) / W, py = (vb2[1] + fy * vb2[3]) / H; // 鼠标所指的位置（比例）
-            mapCam.z = mapCam.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2);
-            mapClamp();
-            mapCam.cx = px; mapCam.cy = py; mapClamp();
-            mapScheduleApply(svg.parentNode);
-        }, { passive: false });
-        svg.addEventListener('pointerdown', (e) => {
-            drag = { x: e.clientX, y: e.clientY, cx: mapCam.cx, cy: mapCam.cy, moved: false, id: e.pointerId };
-            try { svg.setPointerCapture(e.pointerId); } catch (_) { /* 忽略 */ }
-        });
-        svg.addEventListener('pointermove', (e) => {
-            if (!drag) return;
-            const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-            if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-            drag.moved = true;
-            const r = svg.getBoundingClientRect();
-            mapCam.cx = drag.cx - dx / r.width / mapCam.z;
-            mapCam.cy = drag.cy - dy / r.height / mapCam.z;
-            mapScheduleApply(svg.parentNode);
-        });
-        const end = (e) => {
-            if (drag && drag.moved) mapPanAt = Date.now();
-            if (drag && e && drag.id != null) { try { svg.releasePointerCapture(drag.id); } catch (_) { /* 忽略 */ } }
-            drag = null;
-        };
-        svg.addEventListener('pointerup', end);
-        svg.addEventListener('pointercancel', end);
-    }
-}
-function mapZoomStep(kind, stageEl) {
-    if (kind === 'reset') mapCam = { z: 1, cx: 0.5, cy: 0.5 };
-    else mapCam.z = mapCam.z * (kind === 'in' ? 1.4 : 1 / 1.4);
-    mapScheduleApply(stageEl);
-}
 let globeHandle = null;
 
 function renderMap() {
@@ -4703,8 +4674,7 @@ function renderMap() {
     }
     if (globeHandle) { globeHandle.destroy(); globeHandle = null; }
     const places = Array.isArray(settings.map) ? settings.map : [];
-    const zoomBtns = mapView === 'map' ? '<span class="st-sd__map-zooms"><button type="button" class="st-sd__map-zoom" data-zoom="out" title="缩小" aria-label="缩小">−</button><button type="button" class="st-sd__map-zoom" data-zoom="reset" title="还原" aria-label="还原">1:1</button><button type="button" class="st-sd__map-zoom" data-zoom="in" title="放大" aria-label="放大">+</button></span>' : '';
-    const views = zoomBtns + '<span class="st-sd__map-views">' +
+    const views = '<span class="st-sd__map-views">' +
         '<button type="button" class="st-sd__map-view' + (mapView === 'map' ? ' is-on' : '') + '" data-view="map" title="地图" aria-label="地图"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z"/><path d="M7 3v12M13 5v12"/></svg></button>' +
         '<button type="button" class="st-sd__map-view' + (mapView === 'globe' ? ' is-on' : '') + '" data-view="globe" title="地球" aria-label="地球"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16M3.5 6h13M3.5 14h13"/></svg></button></span>';
     el.html('<div class="st-sd__sec"><b>01</b><h3>' + (mapView === 'globe' ? '行迹地球' : '行迹地图') + '</h3><i></i>' + views + '</div><div class="st-sd__map-stage"></div>');
@@ -4723,7 +4693,6 @@ function renderMap() {
     }
     const H = Math.max(280, Math.min(560, Math.round(W * (W < 520 ? 1.05 : 0.58))));
     stage.html(mapSvg({ W, H, places, routeNames: order, here, seed: settings.mapSeed }));
-    mapApplyCam(stage[0]);
 }
 
 // 点地点：弹窗列出到访记录（第几天 / 时间 / 发生了什么）
@@ -4738,8 +4707,10 @@ function openPlaceModal(name) {
     overlay.find('.st-sd__place-modal-sub').text(days.length ? ('第 ' + Math.min(...days) + ' 天 — 第 ' + Math.max(...days) + ' 天') : '');
     const alias = settings.placeAlias || {};
     const kids = Object.keys(alias).filter(k => alias[k] === name);
+    const autoKids = mapAutoKids(name);
     const others = collectMapLocations().map(l => l.name).filter(n => n !== name);
     let merge = '<div class="st-sd__place-merge">';
+    if (autoKids.length) merge += '<div class="st-sd__place-kids"><span>按名字自动归入：</span>' + autoKids.map(k => '<span class="st-sd__place-auto">' + escapeHtml(k) + '</span>').join('') + '</div>';
     if (kids.length) merge += '<div class="st-sd__place-kids"><span>已归入此地：</span>' + kids.map(k => '<button type="button" class="st-sd__place-unmerge" data-child="' + escapeHtml(k) + '" title="取消归并">' + escapeHtml(k) + ' ×</button>').join('') + '</div>';
     if (others.length) merge += '<div class="st-sd__place-merge-row"><span>把其他小位置归入此地：</span><select class="st-sd__place-pick">' + others.map(n => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join('') + '</select><button type="button" class="st-sd__place-merge-btn" data-target="' + escapeHtml(name) + '">归入</button></div>';
     merge += '</div>';
@@ -7209,7 +7180,6 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__diary-overlay .st-sd__modal-cancel', closeDiaryModal);
     // 地图：点地点看到访记录（用 attr 取名字，避免 jQuery 把纯数字地名转成数字）
     panel.on('click', '.st-sd__map-loc', function () {
-        if (Date.now() - mapPanAt < 250) return; // 刚刚是拖动地图，不当成点地点
         openPlaceModal(String($(this).attr('data-place') || ''));
     });
     // 归入：把所选小位置挂到这个大地点名下；原来挂在它名下的小位置一并跟过去
@@ -7228,10 +7198,6 @@ function bindPanelEvents() {
         if (settings.placeAlias) delete settings.placeAlias[child];
         saveSettings(); closePlaceModal(); renderMap();
         toastr.success('已取消「' + child + '」的归并');
-    });
-    panel.on('click', '.st-sd__map-zoom', function () {
-        const stage = document.querySelector('#st-serendipity .st-sd__map-stage');
-        if (stage) mapZoomStep(String($(this).attr('data-zoom')), stage);
     });
     panel.on('click', '.st-sd__map-view', function () {
         const v = String($(this).attr('data-view'));
