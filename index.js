@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.3'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.4'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -380,7 +380,6 @@ function freshCharSettings() {
         charChapters: [],       // 剧情历史的上层概要 [{ id, level(1章/2卷/3部), from, to, dayFrom, dayTo, text, srcIds }]：旧摘要合并而成，原摘要不删
         historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
-        placeAlias: {},         // 地点归并：小位置名 → 大地点名（门口/楼下/房间内 → 渡口）
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
         diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
         diaryPending: null,     // 待补的日记 { day, startIdx, endIdx }（生成失败时留着重试）
@@ -443,7 +442,6 @@ function normalizeCharSettings(cs) {
             m.entityRef = typeof m.entityRef === 'string' ? m.entityRef : ''; // 关联角色实体（空=未关联）
         }
     }
-    if (!cs.placeAlias || typeof cs.placeAlias !== 'object' || Array.isArray(cs.placeAlias)) cs.placeAlias = {};
     // 旧字段 npcs → entities 一次性迁移（同名角色隔离的数据地基）
     if (Array.isArray(cs.npcs) && cs.npcs.length) {
         cs.entities = cs.npcs.concat(cs.entities);
@@ -4574,68 +4572,19 @@ async function processPendingDiary() {
 
 // ---------------- 地图（地点自动布局） ----------------
 // 时间轴里每个地点的到访记录（按时间轴顺序），当前地点即使还没进时间轴也算一次
-// 地点归并：把「门口 / 楼下 / 房间内」这类同一地方的小位置，归并到一个大地点名下（设置里的 placeAlias 记录「小名 → 大名」）
-// 只表示「位置」、不是地点本身的词：门口、楼下、房间内……这些会自动归到前面最近的主地点名下
-const SUB_LOCATION_WORDS = ['门口', '门外', '门前', '门边', '门廊', '楼下', '楼上', '楼梯', '房间', '房内', '屋内', '屋里', '屋子', '房里', '卧室', '客厅', '厨房', '浴室', '卫生间', '洗手间', '阳台', '走廊', '大厅', '前厅', '餐厅', '书房', '床边', '床上', '沙发', '院子', '院里', '后院', '前院', '电梯', '地下室', '阁楼', '窗边', '角落', '楼道'];
-function isSubLocationName(n) { return SUB_LOCATION_WORDS.some(w => n.indexOf(w) >= 0); }
-// 手动归并优先（placeAlias），其次按名字自动归并（见 mapVisits 里的 autoParent）
-function canonPlace(name) {
-    const a = (settings && settings.placeAlias) || {};
-    let x = String(name || ''), guard = 0;
-    while (a[x] && a[x] !== x && guard++ < 8) x = a[x];
-    return x;
-}
-// 某个主地点下，按名字自动归入的子位置（用于弹窗展示）
-function mapAutoKids(name) {
-    const out = [];
-    const tl = Array.isArray(settings.timeline) ? settings.timeline : [];
-    const seen = new Set();
-    for (const t of tl) {
-        const raw = t && typeof t.location === 'string' ? t.location.trim() : '';
-        if (!raw || seen.has(raw)) continue;
-        seen.add(raw);
-        if (canonPlace(raw) === raw && raw !== name && (isSubLocationName(raw) || (name.length >= 2 && raw.indexOf(name) >= 0))) {
-            out.push(raw);
-        }
-    }
-    return out;
-}
 function mapVisits() {
     const by = new Map();
     const order = [];
     const tl = (Array.isArray(settings.timeline) ? settings.timeline : []).map((t, i) => ({ t, i })).filter(x => x.t);
     tl.sort((a, b) => ((a.t.day != null ? a.t.day : 1e9) - (b.t.day != null ? b.t.day : 1e9)) || (a.i - b.i)); // 按天排，同一天保持原顺序
-    // 第一遍：按时间顺序找出「主地点」，并确定每个子位置归属哪个主地点
-    const seq = tl.map(({ t }) => canonPlace(typeof t.location === 'string' ? t.location.trim() : '')).filter(Boolean);
-    const uniq = Array.from(new Set(seq));
-    // 主地点：不是位置词、也不包含别的地点名（「渡口码头」包含「渡口」，所以它不是主地点）
-    const mains = uniq.filter(n => !isSubLocationName(n) && !uniq.some(m => m !== n && m.length >= 2 && n.indexOf(m) >= 0));
-    const autoParent = new Map();
-    // 名字里含着某个主地点名的（渡口码头 → 渡口），归到那个主地点
-    for (const n of uniq) {
-        if (mains.indexOf(n) >= 0) continue;
-        const host = mains.filter(m => m.length >= 2 && n.indexOf(m) >= 0).sort((x, y) => y.length - x.length)[0];
-        if (host) autoParent.set(n, host);
-    }
-    // 其余的位置词（门口、楼下……）：归到时间顺序上前面最近的主地点
-    let lastMain = null;
-    for (const n of seq) {
-        if (mains.indexOf(n) >= 0) { lastMain = n; continue; }
-        if (autoParent.has(n)) continue;
-        if (lastMain && lastMain !== n) autoParent.set(n, lastMain);
-    }
-    const resolve = (raw) => {
-        const m = canonPlace(raw);
-        return autoParent.has(m) ? autoParent.get(m) : m;
-    };
     for (const { t } of tl) {
-        const name = resolve(typeof t.location === 'string' ? t.location.trim() : '');
+        const name = typeof t.location === 'string' ? t.location.trim() : '';
         if (!name) continue;
         if (!by.has(name)) by.set(name, []);
         by.get(name).push({ day: t.day, time: t.time || '', period: t.period || '', event: t.event || '' });
         order.push(name);
     }
-    const here = resolve(typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '');
+    const here = typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '';
     if (here && !by.has(here)) { by.set(here, [{ day: settings.storyDay, time: settings.storyTime || '', period: settings.storyPeriod || '', event: '（当前所在）' }]); order.push(here); }
     return { by, order, here };
 }
@@ -4705,18 +4654,9 @@ function openPlaceModal(name) {
     overlay.find('.st-sd__place-modal-k').text('PLACE · ' + visits.length + ' 次到访' + (name === here ? ' · 当前所在' : ''));
     overlay.find('.st-sd__place-modal-name').text(name);
     overlay.find('.st-sd__place-modal-sub').text(days.length ? ('第 ' + Math.min(...days) + ' 天 — 第 ' + Math.max(...days) + ' 天') : '');
-    const alias = settings.placeAlias || {};
-    const kids = Object.keys(alias).filter(k => alias[k] === name);
-    const autoKids = mapAutoKids(name);
-    const others = collectMapLocations().map(l => l.name).filter(n => n !== name);
-    let merge = '<div class="st-sd__place-merge">';
-    if (autoKids.length) merge += '<div class="st-sd__place-kids"><span>按名字自动归入：</span>' + autoKids.map(k => '<span class="st-sd__place-auto">' + escapeHtml(k) + '</span>').join('') + '</div>';
-    if (kids.length) merge += '<div class="st-sd__place-kids"><span>已归入此地：</span>' + kids.map(k => '<button type="button" class="st-sd__place-unmerge" data-child="' + escapeHtml(k) + '" title="取消归并">' + escapeHtml(k) + ' ×</button>').join('') + '</div>';
-    if (others.length) merge += '<div class="st-sd__place-merge-row"><span>把其他小位置归入此地：</span><select class="st-sd__place-pick">' + others.map(n => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join('') + '</select><button type="button" class="st-sd__place-merge-btn" data-target="' + escapeHtml(name) + '">归入</button></div>';
-    merge += '</div>';
-    overlay.find('.st-sd__place-modal-body').html((visits.length
+    overlay.find('.st-sd__place-modal-body').html(visits.length
         ? '<ol class="st-sd__place-visits">' + visits.map(v => '<li><span class="st-sd__place-when">' + (v.day != null ? 'DAY ' + String(v.day).padStart(3, '0') : 'DAY ???') + (v.time ? ' · ' + escapeHtml(v.time) : '') + '</span><span class="st-sd__place-what">' + escapeHtml(v.event || '（没有记录事件）') + '</span></li>').join('') + '</ol>'
-        : '<div class="st-sd__floor-empty">还没有到访记录。</div>') + merge);
+        : '<div class="st-sd__floor-empty">还没有到访记录。</div>');
     overlay.show();
 }
 function closePlaceModal() {
@@ -7181,23 +7121,6 @@ function bindPanelEvents() {
     // 地图：点地点看到访记录（用 attr 取名字，避免 jQuery 把纯数字地名转成数字）
     panel.on('click', '.st-sd__map-loc', function () {
         openPlaceModal(String($(this).attr('data-place') || ''));
-    });
-    // 归入：把所选小位置挂到这个大地点名下；原来挂在它名下的小位置一并跟过去
-    panel.on('click', '.st-sd__place-merge-btn', function () {
-        const target = String($(this).attr('data-target') || '');
-        const child = String(panel.find('.st-sd__place-pick').val() || '');
-        if (!target || !child || child === target) return;
-        if (!settings.placeAlias) settings.placeAlias = {};
-        settings.placeAlias[child] = target;
-        Object.keys(settings.placeAlias).forEach(k => { if (settings.placeAlias[k] === child) settings.placeAlias[k] = target; });
-        saveSettings(); closePlaceModal(); renderMap();
-        toastr.success('已把「' + child + '」归入「' + target + '」');
-    });
-    panel.on('click', '.st-sd__place-unmerge', function () {
-        const child = String($(this).attr('data-child') || '');
-        if (settings.placeAlias) delete settings.placeAlias[child];
-        saveSettings(); closePlaceModal(); renderMap();
-        toastr.success('已取消「' + child + '」的归并');
     });
     panel.on('click', '.st-sd__map-view', function () {
         const v = String($(this).attr('data-view'));
