@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.17.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -380,6 +380,7 @@ function freshCharSettings() {
         charChapters: [],       // 剧情历史的上层概要 [{ id, level(1章/2卷/3部), from, to, dayFrom, dayTo, text, srcIds }]：旧摘要合并而成，原摘要不删
         historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
+        placeAlias: {},         // 地点归并：小位置名 → 大地点名（门口/楼下/房间内 → 渡口）
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
         diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
         diaryPending: null,     // 待补的日记 { day, startIdx, endIdx }（生成失败时留着重试）
@@ -442,6 +443,7 @@ function normalizeCharSettings(cs) {
             m.entityRef = typeof m.entityRef === 'string' ? m.entityRef : ''; // 关联角色实体（空=未关联）
         }
     }
+    if (!cs.placeAlias || typeof cs.placeAlias !== 'object' || Array.isArray(cs.placeAlias)) cs.placeAlias = {};
     // 旧字段 npcs → entities 一次性迁移（同名角色隔离的数据地基）
     if (Array.isArray(cs.npcs) && cs.npcs.length) {
         cs.entities = cs.npcs.concat(cs.entities);
@@ -4069,6 +4071,32 @@ function summaryFloors() {
     return out;
 }
 
+// ---------------- 折叠 + 搜索（公共） ----------------
+// 折叠状态按 key 记在内存里：整体重绘时不会全部弹回去；第一次出现的分组按 openDefault 决定开合
+const sdFoldOpen = new Map();   // key -> true/false（用户最后一次的选择）
+const sdFoldSeen = new Set();   // 出现过的 key
+const sdSearchQ = {};           // 搜索框内容，重绘后保留
+function sdFold(key, summaryInner, bodyHtml, openDefault) {
+    if (!sdFoldSeen.has(key)) { sdFoldSeen.add(key); sdFoldOpen.set(key, !!openDefault); }
+    const open = sdFoldOpen.get(key) ? ' open' : '';
+    return '<details class="st-sd__fold2" data-fold="' + escapeHtml(key) + '"' + open + '>'
+        + '<summary>' + summaryInner + '</summary><div class="st-sd__fold2-body">' + bodyHtml + '</div></details>';
+}
+function sdSearchBox(key, placeholder) {
+    return '<input type="search" class="st-sd__search" data-search="' + key + '" value="' + escapeHtml(sdSearchQ[key] || '') + '" placeholder="' + escapeHtml(placeholder || '搜索…') + '" autocomplete="off" spellcheck="false">';
+}
+// 按搜索词隐藏不匹配的条目：scope 下的直接子元素
+function sdApplySearch(root) {
+    (root || document).querySelectorAll('#st-serendipity input.st-sd__search').forEach(inp => {
+        const key = inp.getAttribute('data-search');
+        const q = String(sdSearchQ[key] || '').trim().toLowerCase();
+        const scope = (root || document).querySelector('#st-serendipity [data-scope="' + key + '"]');
+        if (!scope) return;
+        Array.from(scope.children).forEach(el => {
+            el.style.display = (!q || el.textContent.toLowerCase().indexOf(q) >= 0) ? '' : 'none';
+        });
+    });
+}
 // 墨线风区块标题：「01 — 标题 ——— 右侧计数」
 function sdSec(no, title, aside) {
     return '<div class="st-sd__sec"><b>' + escapeHtml(String(no)) + '</b><h3>' + escapeHtml(title) + '</h3><i></i>' +
@@ -4126,20 +4154,16 @@ function renderSummaryStatus() {
 
     const hist = $('#st-serendipity .st-sd__summary-history');
     if (!hist.length) return;
-    if (!blocks.length) { hist.html(''); return; }
-    const shown = summaryHistoryExpanded ? blocks : blocks.slice(0, SUMMARY_HISTORY_PREVIEW);
-    let h = sdSec('02', '剧情历史', blocks.length + ' 段');
-    h += '<div class="st-sd__hist-list">' + shown.map(charHistoryCardHtml).join('') + '</div>';
+    if (!blocks.length && !(Array.isArray(settings.charChapters) && settings.charChapters.length)) { hist.html(''); return; }
+    let h = sdFold('hist', sdSec('02', '剧情历史', blocks.length + ' 段'),
+        sdSearchBox('hist', '搜索剧情历史（关键词 / 楼层 / 天数）') + '<div class="st-sd__hist-list" data-scope="hist">' + blocks.map(charHistoryCardHtml).join('') + '</div>', false);
     const chapters = (Array.isArray(settings.charChapters) ? settings.charChapters : []).slice().sort((x, y) => (y.level - x.level) || (y.from - x.from));
     let chHtml = '';
     if (chapters.length) {
-        chHtml += sdSec('03', '分层概要', chapters.length + ' 份');
-        chHtml += '<div class="st-sd__hist-list">' + chapters.map(c => '<button type="button" class="st-sd__hist-card is-rollup" data-block="' + escapeHtml(String(c.id)) + '">'
-            + '<span class="st-sd__hist-k"><span>第' + HIST_LEVEL_NAMES[c.level] + ' · 第 ' + c.from + '–' + c.to + ' 楼</span><span>' + (c.dayFrom != null ? 'DAY ' + String(c.dayFrom).padStart(3, '0') + '–' + String(c.dayTo != null ? c.dayTo : c.dayFrom).padStart(3, '0') : '') + '</span></span>'
-            + '<span class="st-sd__hist-body">' + escapeHtml(c.text.length > 90 ? c.text.slice(0, 90) + '……' : c.text) + '</span></button>').join('') + '</div>';
-    }
-    if (blocks.length > SUMMARY_HISTORY_PREVIEW) {
-        h += '<button type="button" class="st-sd__hist-more">' + (summaryHistoryExpanded ? '收起' : ('展开全部 ' + blocks.length + ' 段')) + '</button>';
+        chHtml = sdFold('chap', sdSec('03', '分层概要', chapters.length + ' 份'),
+            sdSearchBox('chap', '搜索分层概要（关键词 / 楼层）') + '<div class="st-sd__hist-list" data-scope="chap">' + chapters.map(c => '<button type="button" class="st-sd__hist-card is-rollup" data-block="' + escapeHtml(String(c.id)) + '">'
+                + '<span class="st-sd__hist-k"><span>第' + HIST_LEVEL_NAMES[c.level] + ' · 第 ' + c.from + '–' + c.to + ' 楼</span><span>' + (c.dayFrom != null ? 'DAY ' + String(c.dayFrom).padStart(3, '0') + '–' + String(c.dayTo != null ? c.dayTo : c.dayFrom).padStart(3, '0') : '') + '</span></span>'
+                + '<span class="st-sd__hist-body">' + escapeHtml(c.text.length > 90 ? c.text.slice(0, 90) + '……' : c.text) + '</span></button>').join('') + '</div>', false);
     }
     h += chHtml;
     hist.html(h);
@@ -4550,19 +4574,26 @@ async function processPendingDiary() {
 
 // ---------------- 地图（地点自动布局） ----------------
 // 时间轴里每个地点的到访记录（按时间轴顺序），当前地点即使还没进时间轴也算一次
+// 地点归并：把「门口 / 楼下 / 房间内」这类同一地方的小位置，归并到一个大地点名下（设置里的 placeAlias 记录「小名 → 大名」）
+function canonPlace(name) {
+    const a = (settings && settings.placeAlias) || {};
+    let x = String(name || ''), guard = 0;
+    while (a[x] && a[x] !== x && guard++ < 8) x = a[x];
+    return x;
+}
 function mapVisits() {
     const by = new Map();
     const order = [];
     const tl = (Array.isArray(settings.timeline) ? settings.timeline : []).map((t, i) => ({ t, i })).filter(x => x.t);
     tl.sort((a, b) => ((a.t.day != null ? a.t.day : 1e9) - (b.t.day != null ? b.t.day : 1e9)) || (a.i - b.i)); // 按天排，同一天保持原顺序
     for (const { t } of tl) {
-        const name = typeof t.location === 'string' ? t.location.trim() : '';
+        const name = canonPlace(typeof t.location === 'string' ? t.location.trim() : '');
         if (!name) continue;
         if (!by.has(name)) by.set(name, []);
         by.get(name).push({ day: t.day, time: t.time || '', period: t.period || '', event: t.event || '' });
         order.push(name);
     }
-    const here = typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '';
+    const here = canonPlace(typeof settings.storyLocation === 'string' ? settings.storyLocation.trim() : '');
     if (here && !by.has(here)) { by.set(here, [{ day: settings.storyDay, time: settings.storyTime || '', period: settings.storyPeriod || '', event: '（当前所在）' }]); order.push(here); }
     return { by, order, here };
 }
@@ -4588,6 +4619,60 @@ function rebuildMap() {
 }
 
 let mapView = 'map';      // 'map' 平面地图 | 'globe' 地球
+// 平面地图的镜头：z=倍率，cx/cy=镜头中心（占整张图的比例 0~1）
+let mapCam = { z: 1, cx: 0.5, cy: 0.5 };
+let mapPanAt = 0;          // 最近一次拖动结束的时间，用来避免拖完地图误触地点
+const MAP_ZOOM_MIN = 1, MAP_ZOOM_MAX = 4;
+function mapClamp() {
+    mapCam.z = Math.max(MAP_ZOOM_MIN, Math.min(MAP_ZOOM_MAX, mapCam.z));
+    const half = 0.5 / mapCam.z;
+    mapCam.cx = Math.max(half, Math.min(1 - half, mapCam.cx));
+    mapCam.cy = Math.max(half, Math.min(1 - half, mapCam.cy));
+}
+function mapApplyCam(stageEl) {
+    const svg = stageEl && stageEl.querySelector('svg.st-sd__map-svg');
+    if (!svg) return;
+    const vb = (svg.getAttribute('viewBox') || '0 0 640 400').split(/\s+/).map(Number);
+    const W = vb[2], H = vb[3];
+    mapClamp();
+    const vw = W / mapCam.z, vh = H / mapCam.z;
+    svg.setAttribute('viewBox', [(mapCam.cx * W - vw / 2).toFixed(2), (mapCam.cy * H - vh / 2).toFixed(2), vw.toFixed(2), vh.toFixed(2)].join(' '));
+    svg.setAttribute('data-zoom', mapCam.z.toFixed(2));
+    if (!svg.__panBound) {
+        svg.__panBound = true;
+        let drag = null;
+        svg.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const r = svg.getBoundingClientRect();
+            const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+            const vb2 = svg.getAttribute('viewBox').split(/\s+/).map(Number);
+            const px = (vb2[0] + fx * vb2[2]) / W, py = (vb2[1] + fy * vb2[3]) / H; // 鼠标所指的位置（比例）
+            mapCam.z = mapCam.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2);
+            mapClamp();
+            mapCam.cx = px; mapCam.cy = py; mapClamp();
+            mapApplyCam(svg.parentNode);
+        }, { passive: false });
+        svg.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: mapCam.cx, cy: mapCam.cy, moved: false }; });
+        svg.addEventListener('pointermove', (e) => {
+            if (!drag) return;
+            const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+            if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+            drag.moved = true;
+            const r = svg.getBoundingClientRect();
+            mapCam.cx = drag.cx - dx / r.width / mapCam.z;
+            mapCam.cy = drag.cy - dy / r.height / mapCam.z;
+            mapApplyCam(svg.parentNode);
+        });
+        const end = () => { if (drag && drag.moved) mapPanAt = Date.now(); drag = null; };
+        svg.addEventListener('pointerup', end);
+        svg.addEventListener('pointercancel', end);
+    }
+}
+function mapZoomStep(kind, stageEl) {
+    if (kind === 'reset') mapCam = { z: 1, cx: 0.5, cy: 0.5 };
+    else mapCam.z = mapCam.z * (kind === 'in' ? 1.4 : 1 / 1.4);
+    mapApplyCam(stageEl);
+}
 let globeHandle = null;
 
 function renderMap() {
@@ -4601,7 +4686,8 @@ function renderMap() {
     }
     if (globeHandle) { globeHandle.destroy(); globeHandle = null; }
     const places = Array.isArray(settings.map) ? settings.map : [];
-    const views = '<span class="st-sd__map-views">' +
+    const zoomBtns = mapView === 'map' ? '<span class="st-sd__map-zooms"><button type="button" class="st-sd__map-zoom" data-zoom="out" title="缩小" aria-label="缩小">−</button><button type="button" class="st-sd__map-zoom" data-zoom="reset" title="还原" aria-label="还原">1:1</button><button type="button" class="st-sd__map-zoom" data-zoom="in" title="放大" aria-label="放大">+</button></span>' : '';
+    const views = zoomBtns + '<span class="st-sd__map-views">' +
         '<button type="button" class="st-sd__map-view' + (mapView === 'map' ? ' is-on' : '') + '" data-view="map" title="地图" aria-label="地图"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z"/><path d="M7 3v12M13 5v12"/></svg></button>' +
         '<button type="button" class="st-sd__map-view' + (mapView === 'globe' ? ' is-on' : '') + '" data-view="globe" title="地球" aria-label="地球"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16M3.5 6h13M3.5 14h13"/></svg></button></span>';
     el.html('<div class="st-sd__sec"><b>01</b><h3>' + (mapView === 'globe' ? '行迹地球' : '行迹地图') + '</h3><i></i>' + views + '</div><div class="st-sd__map-stage"></div>');
@@ -4620,6 +4706,7 @@ function renderMap() {
     }
     const H = Math.max(280, Math.min(560, Math.round(W * (W < 520 ? 1.05 : 0.58))));
     stage.html(mapSvg({ W, H, places, routeNames: order, here, seed: settings.mapSeed }));
+    mapApplyCam(stage[0]);
 }
 
 // 点地点：弹窗列出到访记录（第几天 / 时间 / 发生了什么）
@@ -4632,9 +4719,16 @@ function openPlaceModal(name) {
     overlay.find('.st-sd__place-modal-k').text('PLACE · ' + visits.length + ' 次到访' + (name === here ? ' · 当前所在' : ''));
     overlay.find('.st-sd__place-modal-name').text(name);
     overlay.find('.st-sd__place-modal-sub').text(days.length ? ('第 ' + Math.min(...days) + ' 天 — 第 ' + Math.max(...days) + ' 天') : '');
-    overlay.find('.st-sd__place-modal-body').html(visits.length
+    const alias = settings.placeAlias || {};
+    const kids = Object.keys(alias).filter(k => alias[k] === name);
+    const others = collectMapLocations().map(l => l.name).filter(n => n !== name);
+    let merge = '<div class="st-sd__place-merge">';
+    if (kids.length) merge += '<div class="st-sd__place-kids"><span>已归入此地：</span>' + kids.map(k => '<button type="button" class="st-sd__place-unmerge" data-child="' + escapeHtml(k) + '" title="取消归并">' + escapeHtml(k) + ' ×</button>').join('') + '</div>';
+    if (others.length) merge += '<div class="st-sd__place-merge-row"><span>把其他小位置归入此地：</span><select class="st-sd__place-pick">' + others.map(n => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join('') + '</select><button type="button" class="st-sd__place-merge-btn" data-target="' + escapeHtml(name) + '">归入</button></div>';
+    merge += '</div>';
+    overlay.find('.st-sd__place-modal-body').html((visits.length
         ? '<ol class="st-sd__place-visits">' + visits.map(v => '<li><span class="st-sd__place-when">' + (v.day != null ? 'DAY ' + String(v.day).padStart(3, '0') : 'DAY ???') + (v.time ? ' · ' + escapeHtml(v.time) : '') + '</span><span class="st-sd__place-what">' + escapeHtml(v.event || '（没有记录事件）') + '</span></li>').join('') + '</ol>'
-        : '<div class="st-sd__floor-empty">还没有到访记录。</div>');
+        : '<div class="st-sd__floor-empty">还没有到访记录。</div>') + merge);
     overlay.show();
 }
 function closePlaceModal() {
@@ -5808,15 +5902,18 @@ function renderTimeAxis() {
             }
             const html = groups.map(g => {
                 const now = g.day != null && g.day === settings.storyDay;
-                return '<div class="st-sd__rail-group' + (now ? ' is-now' : '') + '">'
-                    + '<div class="st-sd__rail-day"><span class="st-sd__rail-node"></span>'
+                const key = 'day-' + (g.day != null ? g.day : 'none');
+                const head = '<span class="st-sd__rail-node"></span>'
                     + '<strong>' + (g.day != null ? '第 ' + g.day + ' 天' : '未定日') + '</strong>'
                     + '<em>' + (g.day != null ? 'DAY ' + String(g.day).padStart(3, '0') : 'DAY ???') + (now ? ' · NOW' : '') + '</em>'
-                    + '<i></i><span>' + g.items.length + ' 幕</span></div>'
-                    + g.items.map(itemHtml).join('')
+                    + '<i></i><span>' + g.items.length + ' 幕</span>';
+                return '<div class="st-sd__rail-group' + (now ? ' is-now' : '') + '">'
+                    + sdFold(key, '<div class="st-sd__rail-day">' + head + '</div>', g.items.map(itemHtml).join(''), now)
                     + '</div>';
             }).join('');
-            list.html(sdSec('02', '时间线', entries.length + ' 幕 · ' + groups.length + ' 天') + '<div class="st-sd__rail">' + html + '</div>');
+            list.html(sdSec('02', '时间线', entries.length + ' 幕 · ' + groups.length + ' 天')
+                + sdSearchBox('tl', '搜索时间线（天数 / 地点 / 事件）')
+                + '<div class="st-sd__rail" data-scope="tl">' + html + '</div>');
         }
     }
     renderRelativeHints();
@@ -5868,8 +5965,8 @@ function renderWorldState() {
     for (const cat of WORLD_CATS) {
         const items = settings.worldState.filter(e => e.cat === cat);
         if (!items.length) continue;
-        html += '<div class="st-sd__world-cat-title"><span>' + escapeHtml(cat) + '</span><em>' + items.length + '</em></div>';
-        html += items.map(e => {
+        const wTitle = '<div class="st-sd__world-cat-title"><span>' + escapeHtml(cat) + '</span><em>' + items.length + '</em></div>';
+        const wBody = items.map(e => {
             if (e.id === worldEditingId) {
                 return '<div class="st-sd__world-item is-editing" data-id="' + e.id + '">'
                     + '<input type="text" class="st-sd__world-edit-text" value="' + escapeHtml(e.text) + '">'
@@ -5882,6 +5979,7 @@ function renderWorldState() {
                 + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__world-edit" data-id="' + e.id + '">编辑</button><button type="button" class="st-sd__world-del" data-id="' + e.id + '">删除</button></span>'
                 + '</div>';
         }).join('');
+        html += sdFold('world-' + cat, wTitle, wBody, true);
     }
     list.html(html);
 }
@@ -5909,7 +6007,7 @@ function renderNpcs() {
         list.html('<div class="st-sd__floor-empty">暂无人物档案。总结时会自动登记在场人物，也可以在下方「登记新人物」手动添加。</div>');
         return;
     }
-    list.html(settings.entities.map(n => {
+    list.html(sdSearchBox('npc', '搜索人物（姓名 / 身份 / 简介 / 状态）') + '<div class="st-sd__npc-list-inner" data-scope="npc">' + settings.entities.map(n => {
         if (n.id === npcEditingId) {
             return '<div class="st-sd__npc-item is-editing" data-id="' + n.id + '">'
                 + '<input type="text" class="st-sd__npc-e-name" value="' + escapeHtml(n.name) + '" placeholder="姓名">'
@@ -5932,16 +6030,15 @@ function renderNpcs() {
             .map(x => '<dt>' + x[0] + '</dt><dd' + (x[0] === '秘密' ? ' class="is-secret"' : '') + '>' + escapeHtml(x[1]) + '</dd>')
             .join('');
         const meta = [n.age ? escapeHtml(n.age) + ' 岁' : '', domain ? escapeHtml(domain) : ''].filter(Boolean).join(' · ');
-        return '<div class="st-sd__npc-item" data-id="' + n.id + '">'
-            + '<div class="st-sd__npc-top">' + npcSigil(n)
+        const npcHead = '<div class="st-sd__npc-top">' + npcSigil(n)
             + '<div class="st-sd__npc-id"><div class="st-sd__npc-cname">' + escapeHtml(n.name) + staleBadge(n.needsReview) + '</div>'
             + (meta ? '<div class="st-sd__npc-meta">' + meta + '</div>' : '') + '</div>'
             + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__npc-edit" data-id="' + n.id + '">编辑</button><button type="button" class="st-sd__npc-del" data-id="' + n.id + '">删除</button></span>'
-            + '</div>'
-            + (n.note ? '<div class="st-sd__npc-cnote">' + escapeHtml(n.note) + '</div>' : '')
-            + (rows ? '<dl class="st-sd__npc-dl">' + rows + '</dl>' : '')
             + '</div>';
-    }).join(''));
+        const npcBody = (n.note ? '<div class="st-sd__npc-cnote">' + escapeHtml(n.note) + '</div>' : '')
+            + (rows ? '<dl class="st-sd__npc-dl">' + rows + '</dl>' : '');
+        return '<div class="st-sd__npc-item" data-id="' + n.id + '">' + sdFold('npc-' + n.id, npcHead, npcBody, false) + '</div>';
+    }).join('') + '</div>');
 }
 
 // 待人工确认的同名角色归属（列表：每个待确认项列出候选实体 + 「新建独立」）
@@ -6008,23 +6105,22 @@ function renderRelationship() {
     let html = '';
     for (const l of settings.relationshipLines) {
         const hist = l.history.slice().sort((a, b) => (a.day == null ? 1 : 0) - (b.day == null ? 1 : 0) || (a.day || 0) - (b.day || 0));
-        html += '<div class="st-sd__rel-item" data-id="' + l.id + '">';
-        html += '<div class="st-sd__rel-head">'
+        const relHeadHtml = '<div class="st-sd__rel-head">'
             + '<span class="st-sd__rel-pair"><span>' + escapeHtml(resolveEntityRef(l.a).display) + '</span><svg class="st-sd__rel-arrow" viewBox="0 0 44 10" aria-hidden="true"><circle cx="3" cy="5" r="2.2"/><path d="M6 5h36M37 1.5l5 3.5-5 3.5"/></svg><span>' + escapeHtml(resolveEntityRef(l.b).display) + '</span></span>'
             + staleBadge(l.needsReview)
             + '<button type="button" class="st-sd__rel-del" data-id="' + l.id + '">删除</button>'
             + '</div>';
-        html += '<div class="st-sd__rel-chips">'
+        let relBody = '<div class="st-sd__rel-chips">'
             + '<span class="st-sd__rel-chip"><em>关系</em>' + escapeHtml(l.current.relationship || '未知') + '</span>'
             + (l.current.affection ? '<span class="st-sd__rel-chip' + affClass(l.current.affection) + '"><em>好感</em>' + escapeHtml(l.current.affection) + '</span>' : '')
             + (l.current.attitude ? '<span class="st-sd__rel-chip"><em>态度</em>' + escapeHtml(l.current.attitude) + '</span>' : '')
             + '</div>';
         if (hist.length) {
-            html += '<div class="st-sd__rel-hist">';
+            relBody += '<div class="st-sd__rel-hist">';
             for (const h of hist) {
                 const day = h.day != null ? 'DAY ' + String(h.day).padStart(3, '0') : 'DAY ???';
                 const reason = h.reason + (h.event ? (h.reason ? ' · ' : '') + '「' + h.event + '」' : '');
-                html += '<div class="st-sd__rel-row">'
+                relBody += '<div class="st-sd__rel-row">'
                     + '<div class="st-sd__rel-row-top">'
                     + '<span class="st-sd__rel-day">' + day + '</span>'
                     + '<span class="st-sd__rel-to">' + escapeHtml(h.to || h.change || '变化') + '</span>'
@@ -6035,15 +6131,15 @@ function renderRelationship() {
                     + (reason ? '<div class="st-sd__rel-reason">' + escapeHtml(reason) + '</div>' : '')
                     + '</div>';
             }
-            html += '</div>';
+            relBody += '</div>';
         }
-        html += '<div class="st-sd__rel-addhist">'
+        relBody += '<div class="st-sd__rel-addhist">'
             + '<input type="text" class="st-sd__rel-hist-input" placeholder="补记一条变化（如：确认恋爱关系 / 因误会疏远）">'
             + '<button type="button" class="st-sd__rel-hist-add" data-id="' + l.id + '">补记</button>'
             + '</div>';
-        html += '</div>';
+        html += '<div class="st-sd__rel-item" data-id="' + l.id + '">' + sdFold('rel-' + l.id, relHeadHtml, relBody, true) + '</div>';
     }
-    list.html(html);
+    list.html(sdSearchBox('rel', '搜索关系（人物 / 关系 / 变化原因）') + '<div class="st-sd__rel-list-inner" data-scope="rel">' + html + '</div>');
 }
 
 // 导出全部记忆为 txt 文件
@@ -6474,22 +6570,24 @@ function renderStorylines() {
             ? '<div class="st-sd__sl-track"><span class="st-sd__sl-bar is-' + state + '" style="left:' + pct(start).toFixed(2) + '%;width:' + Math.max(0, pct(end) - pct(start)).toFixed(2) + '%"></span></div>'
             : '';
         const range = start != null ? ('DAY ' + String(start).padStart(3, '0') + ' → ' + (state === 'open' ? 'NOW' : String(end).padStart(3, '0'))) : '';
-        return '<div class="st-sd__sl is-' + state + '" data-id="' + sl.id + '">'
-            + '<div class="st-sd__sl-head">'
+        const slHead = '<div class="st-sd__sl-head">'
             + '<div class="st-sd__sl-left"><span class="st-sd__sl-tag">' + (STORYLINE_CODES[sl.kind] || 'LINE') + ' · ' + escapeHtml(sl.kind) + '</span>'
             + '<div class="st-sd__sl-titlerow"><span class="st-sd__sl-name">' + escapeHtml(sl.title) + '</span>' + staleBadge(sl.needsReview) + '</div></div>'
             + '<div class="st-sd__sl-right"><button type="button" class="st-sd__sl-status st-sd__sl-status--' + state + '" data-id="' + sl.id + '" title="点击切换状态（' + STORYLINE_STATUS.join(' / ') + '）">' + escapeHtml(sl.status) + '</button>'
             + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__sl-edit" data-id="' + sl.id + '">编辑</button><button type="button" class="st-sd__sl-del" data-id="' + sl.id + '">删除</button></span></div>'
-            + '</div>'
-            + track
+            + '</div>';
+        const slBody = track
             + (range ? '<div class="st-sd__sl-days">' + range + '</div>' : '')
             + (sl.goal ? '<div class="st-sd__sl-aim"><b>目标</b>' + escapeHtml(sl.goal) + '</div>' : '')
-            + (sl.summary ? '<div class="st-sd__sl-summary">' + escapeHtml(sl.summary) + '</div>' : '')
+            + (sl.summary ? '<div class="st-sd__sl-summary">' + escapeHtml(sl.summary) + '</div>' : '');
+        return '<div class="st-sd__sl is-' + state + '" data-id="' + sl.id + '">'
+            + sdFold('sl-' + sl.id, slHead, slBody, state === 'open')
             + '</div>';
     }).join('');
     list.html(sdSec('01', '剧情线', items.length + ' 条 · ' + open + ' 进行中')
         + '<div class="st-sd__sl-ruler">' + ruler + '</div>'
-        + '<div class="st-sd__sl-rows">' + cards + '</div>');
+        + sdSearchBox('sl', '搜索剧情线（线名 / 目标 / 进展）')
+        + '<div class="st-sd__sl-rows" data-scope="sl">' + cards + '</div>');
 }
 
 function cycleStorylineStatus(sl) {
@@ -6671,13 +6769,18 @@ function buildPanel() {
         <div class="st-sd__summary-history"></div>
         <div class="st-sd__sec"><b>∑</b><h3>每轮注入</h3><i></i><span class="st-sd__ledger-total"></span></div>
         <div class="st-sd__ledger"></div>
-        <div class="st-sd__sec"><b>∞</b><h3>永不遗忘</h3><i></i><span class="st-sd__pin-count"></span></div>
-        <div class="st-sd__add-row">
-          <input type="text" class="st-sd__pin-input" placeholder="手动记下一条永远不能忘的事，如「沈昭不能吃杏仁」">
-          <button type="button" class="st-sd__pin-add">记下</button>
-        </div>
-        <div class="st-sd__pin-list"></div>
-        <div class="st-sd__hint">每轮总结时模型会自动挑出关键事实（转折、关系、生死、承诺、纪念日、秘密、规则）写进这里；它们每轮都会发给模型（约 900 字以内），不参与压缩。消息被重新生成或删除时，对应条目会自动撤销。</div>
+        <details class="st-sd__fold2" data-fold="pin">
+          <summary><div class="st-sd__sec"><b>∞</b><h3>永不遗忘</h3><i></i><span class="st-sd__pin-count"></span></div></summary>
+          <div class="st-sd__fold2-body">
+            <div class="st-sd__add-row">
+              <input type="text" class="st-sd__pin-input" placeholder="手动记下一条永远不能忘的事，如「沈昭不能吃杏仁」">
+              <button type="button" class="st-sd__pin-add">记下</button>
+            </div>
+            <input type="search" class="st-sd__search" data-search="pin" placeholder="搜索永不遗忘（关键词 / 天数）" autocomplete="off" spellcheck="false">
+            <div class="st-sd__pin-list" data-scope="pin"></div>
+            <div class="st-sd__hint">每轮总结时模型会自动挑出关键事实（转折、关系、生死、承诺、纪念日、秘密、规则）写进这里；它们每轮都会发给模型（约 900 字以内），不参与压缩。消息被重新生成或删除时，对应条目会自动撤销。</div>
+          </div>
+        </details>
       </div>
 
       <div class="st-sd__pane" data-pane="diary" style="display:none">
@@ -7089,7 +7192,31 @@ function bindPanelEvents() {
     });
     panel.on('click', '.st-sd__diary-overlay .st-sd__modal-cancel', closeDiaryModal);
     // 地图：点地点看到访记录（用 attr 取名字，避免 jQuery 把纯数字地名转成数字）
-    panel.on('click', '.st-sd__map-loc', function () { openPlaceModal(String($(this).attr('data-place') || '')); });
+    panel.on('click', '.st-sd__map-loc', function () {
+        if (Date.now() - mapPanAt < 250) return; // 刚刚是拖动地图，不当成点地点
+        openPlaceModal(String($(this).attr('data-place') || ''));
+    });
+    // 归入：把所选小位置挂到这个大地点名下；原来挂在它名下的小位置一并跟过去
+    panel.on('click', '.st-sd__place-merge-btn', function () {
+        const target = String($(this).attr('data-target') || '');
+        const child = String(panel.find('.st-sd__place-pick').val() || '');
+        if (!target || !child || child === target) return;
+        if (!settings.placeAlias) settings.placeAlias = {};
+        settings.placeAlias[child] = target;
+        Object.keys(settings.placeAlias).forEach(k => { if (settings.placeAlias[k] === child) settings.placeAlias[k] = target; });
+        saveSettings(); closePlaceModal(); renderMap();
+        toastr.success('已把「' + child + '」归入「' + target + '」');
+    });
+    panel.on('click', '.st-sd__place-unmerge', function () {
+        const child = String($(this).attr('data-child') || '');
+        if (settings.placeAlias) delete settings.placeAlias[child];
+        saveSettings(); closePlaceModal(); renderMap();
+        toastr.success('已取消「' + child + '」的归并');
+    });
+    panel.on('click', '.st-sd__map-zoom', function () {
+        const stage = document.querySelector('#st-serendipity .st-sd__map-stage');
+        if (stage) mapZoomStep(String($(this).attr('data-zoom')), stage);
+    });
     panel.on('click', '.st-sd__map-view', function () {
         const v = String($(this).attr('data-view'));
         if (v === mapView) return;
