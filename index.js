@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -6765,7 +6765,6 @@ function buildPanel() {
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>
         </div>
-        <div class="st-sd__hint">一层楼 = 用户 + 角色一轮，开场白并进第一轮。每满 100 层自动做一次详细区间摘要，写进 char history（模型每轮当历史读）；正文不隐藏、不删除。点 #NNN 看该层摘要，点「读取」重新分楼层。</div>
         <div class="st-sd__summary-history"></div>
         <div class="st-sd__sec"><b>∑</b><h3>每轮注入</h3><i></i><span class="st-sd__ledger-total"></span></div>
         <div class="st-sd__ledger"></div>
