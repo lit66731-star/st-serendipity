@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.4'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.5'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -381,8 +381,10 @@ function freshCharSettings() {
         historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
-        diaryDayStartIdx: -1,   // 当前剧情天从哪条消息开始（0-based；-1=还没建立）
-        diaryPending: null,     // 待补的日记 { day, startIdx, endIdx }（生成失败时留着重试）
+        diaryCurDay: null,      // 日记正在按哪一天切段（按「轮所属的天」记，不看 storyDay，手动改天数也不会漏天）
+        diaryDayStartIdx: -1,   // 当前这一天从哪条消息开始（0-based；-1=还没建立）
+        diaryQueue: [],         // 待写日记队列 [{ day, startIdx, endIdx, tries }]（生成失败留在队列里重试）
+        diaryPending: null,     // 旧版单条待写（只为迁移，读到后并入 diaryQueue）
         map: [],                // 地图地点 [{ id, name, size, x, y }]（size: 大/中/小，位置/大小自动生成）
         mapSignature: '',       // 上次建图的地点签名（地点集合变了才重建地图）
         roundsSinceSummary: 0,  // 距上次总结已过的轮数
@@ -2866,7 +2868,6 @@ async function summarizeLastRound() {
                 newStoryTime = settings.storyTime;
                 toastr.warning('总结把当前时间写成了「' + (proposed || '') + '」，比时间线已有的「' + (settings.storyTime || '') + '」更早，疑似倒退，已保持原时间', undefined, { timeOut: 8000 });
             }
-            const prevStoryDay = settings.storyDay; // 推进前的天数，供日记检测
             settings.storyTime = newStoryTime;
             if (axis && !backward) {
                 if (axis.day != null) settings.storyDay = axis.day;
@@ -2876,10 +2877,8 @@ async function summarizeLastRound() {
                 if (recollection) logTimeFix('时间轴事件「' + axis.event + '」看起来是回忆，没有记成第' + settings.storyDay + '天的当前场景');
                 else pushTimelineEntry(axis.day, newStoryTime, axis.location, axis.event, axis.period, sigBefore, lastIdx, srcSig);
             }
-            // 日记：天数自然推进时，把刚结束的那天挂到待写队列
-            if (axis && !backward && axis.day != null && prevStoryDay != null && axis.day > prevStoryDay) {
-                scheduleDiaryOnDayAdvance(prevStoryDay, axis.day, sel[0].i);
-            }
+            // 日记：按这一轮所属的天切段，天数变了就把刚结束的那天挂到待写队列（与 storyDay 是否被手动改动无关）
+            if (axis && !backward && axis.day != null) scheduleDiaryForRound(axis.day, sel[0].i);
             // 世界状态：解析并按类别快照合并（「无」保留、「空」清空、有新内容替换）
             applyWorldState(extractWorldState(result), sigBefore, lastIdx, srcSig);
             // 情感线：解析并追加关系变化（无变化/解析失败则不动；历史只追加不改写）
@@ -4533,40 +4532,76 @@ async function generateDiaryEntry(day, startIdx, endIdx) {
     return diaryChunk(parts.join('\n\n'), who);
 }
 
-// 天数推进时：把刚结束的那天挂到待写日记队列
-function scheduleDiaryOnDayAdvance(prevDay, newDay, roundFirstIdx) {
-    if (prevDay == null || newDay == null || newDay <= prevDay) return;
-    const startIdx = (typeof settings.diaryDayStartIdx === 'number' && settings.diaryDayStartIdx >= 0)
-        ? settings.diaryDayStartIdx : 0;
-    const endIdx = roundFirstIdx - 1;
-    settings.diaryDayStartIdx = roundFirstIdx; // 新的一天从本轮开始
-    if (endIdx < startIdx) return; // 这天没有内容，不写
-    settings.diaryPending = { day: prevDay, startIdx, endIdx };
+// 待写队列：旧版单条 diaryPending 迁移进队列
+function diaryQueueOf() {
+    if (!Array.isArray(settings.diaryQueue)) settings.diaryQueue = [];
+    if (settings.diaryPending) { settings.diaryQueue.push(settings.diaryPending); settings.diaryPending = null; }
+    return settings.diaryQueue;
 }
 
-// 生成待写的日记（含上次失败重试）；成功写进 settings.diary 并落盘
+// 按「轮所属的天」切段：这一轮的天数比当前段大，就把当前段（到本轮之前）挂进待写队列。
+// 只看轮次自己的天数，所以时间卡手动改天数、跳过某天，都不会让那一天漏掉日记；回忆/倒退的轮不切段。
+function scheduleDiaryForRound(roundDay, roundFirstIdx) {
+    if (roundDay == null || isNaN(roundDay) || roundFirstIdx == null) return;
+    const queue = diaryQueueOf();
+    const hasStart = typeof settings.diaryDayStartIdx === 'number' && settings.diaryDayStartIdx >= 0;
+    if (settings.diaryCurDay == null) {
+        // 旧数据升级：已有段起点且上一篇日记之后还隔着天，就认为当前段是「上一篇的下一天」，补写中间漏掉的那天
+        const last = (settings.diary || []).reduce((mx, d) => (d && d.day != null && (mx == null || d.day > mx)) ? d.day : mx, null);
+        settings.diaryCurDay = (hasStart && last != null && last + 1 < roundDay) ? last + 1 : roundDay;
+        if (!hasStart) settings.diaryDayStartIdx = roundFirstIdx;
+    }
+    if (roundDay <= settings.diaryCurDay) return; // 同一天，或回忆/倒退，不切段
+    const startIdx = hasStart ? settings.diaryDayStartIdx : 0;
+    const endIdx = roundFirstIdx - 1;
+    if (endIdx >= startIdx) queue.push({ day: settings.diaryCurDay, startIdx, endIdx, tries: 0 });
+    settings.diaryCurDay = roundDay;
+    settings.diaryDayStartIdx = roundFirstIdx; // 新的一天从本轮开始
+}
+
+// 逐条生成待写日记并写进 settings.diary；失败的留在队列里下一轮重试（连续 5 次失败放弃并提示）；不阻断总结
+let diaryBusy = false;
 async function processPendingDiary() {
-    if (!settings || !settings.diaryPending) return;
-    const p = settings.diaryPending;
+    if (!settings || diaryBusy) return;
+    const queue = diaryQueueOf();
+    if (!queue.length) return;
+    diaryBusy = true;
+    const st = settings;
     try {
-        const text = await generateDiaryEntry(p.day, p.startIdx, p.endIdx);
-        if (text) {
-            const dayItems = settings.timeline.filter(t => t && t.day === p.day);
-            const lastOfDay = dayItems[dayItems.length - 1] || {};
-            settings.diary.push({
-                id: uid(), day: p.day, text, at: Date.now(),
-                weekday: weekdayOf(lastOfDay.time) || weekdayOf(settings.storyTime),
-                weather: (settings.dayWeather && settings.dayWeather[p.day]) || '',
-                place: lastOfDay.location || '',
-            });
-            toastr.info('已为第 ' + p.day + ' 天写了一条日记');
+        let changed = false;
+        for (const p of [...queue]) {
+            try {
+                const text = await generateDiaryEntry(p.day, p.startIdx, p.endIdx);
+                if (settings !== st) return; // 期间切换了聊天
+                if (text) {
+                    const dayItems = settings.timeline.filter(t => t && t.day === p.day);
+                    const lastOfDay = dayItems[dayItems.length - 1] || {};
+                    settings.diary.push({
+                        id: uid(), day: p.day, text, at: Date.now(),
+                        weekday: weekdayOf(lastOfDay.time) || weekdayOf(settings.storyTime),
+                        weather: (settings.dayWeather && settings.dayWeather[p.day]) || '',
+                        place: lastOfDay.location || '',
+                    });
+                    toastr.info('已为第 ' + p.day + ' 天写了一条日记');
+                }
+                settings.diaryQueue = settings.diaryQueue.filter(x => x !== p);
+                changed = true;
+            } catch (e) {
+                p.tries = (p.tries || 0) + 1;
+                console.error('[Serendipity] 日记生成失败（第 ' + p.day + ' 天，第 ' + p.tries + ' 次）：', e);
+                if (p.tries >= 5) {
+                    settings.diaryQueue = settings.diaryQueue.filter(x => x !== p);
+                    toastr.warning('第 ' + p.day + ' 天的日记连续生成失败，已放弃，可检查日记所用模型后重新总结');
+                    changed = true;
+                }
+            }
         }
-        settings.diaryPending = null;
-        await saveSettingsImmediate();
-        renderDiary();
-    } catch (e) {
-        // 保留 diaryPending，下一轮重试；不阻断总结
-        console.error('[Serendipity] 日记生成失败（第 ' + p.day + ' 天，稍后重试）：', e);
+        if (changed) {
+            try { await saveSettingsImmediate(); } catch (e) { console.warn('[Serendipity] 日记保存失败：', e); }
+            renderDiary();
+        }
+    } finally {
+        diaryBusy = false;
     }
 }
 
