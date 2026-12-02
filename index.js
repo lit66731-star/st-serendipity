@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.15.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.16.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -368,6 +368,8 @@ function freshCharSettings() {
         autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
+        cleanForSummary: true,  // 摘要前剔除思维链 / 状态栏 / HTML（只影响发给摘要模型的文本）
+        cleanTags: CLEAN_TAGS_DEFAULT, // 要整块剔除的标签（逗号分隔，可自行增减）
         autoFloorSummary: true, // 每轮结束后自动给最新一层写摘要（走「摘要」任务模型）
         trimPrompt: true,       // 发送时裁掉已被剧情历史覆盖的旧楼层（只裁发给模型的副本，聊天正文不动）
         trimKeepFloors: 30,     // 裁剪时保留最近多少层原文
@@ -1095,12 +1097,34 @@ function truncateTextToTokens(text, maxTokens) {
     return t.slice(0, lo);
 }
 // 总结窗口按预算拼正文：最早一条 + 最新两条一定保留，中间从新往旧取、超预算省略更早的。
+// ---------------- 摘要前清洗：剔除思维链、状态栏、HTML ----------------
+// 只作用于「发给摘要模型的文本」，聊天正文一个字不动。状态栏 / HTML 往往占一层的大半，剔掉能明显省摘要额度、也让摘要更干净。
+const CLEAN_TAGS_DEFAULT = 'think,thinking,reasoning,thought,details,style,script,status,statusbar,status_block,statusblock,UpdateVariable,variable,state,tableEdit,table';
+function cleanTagList() {
+    const raw = (settings && typeof settings.cleanTags === 'string') ? settings.cleanTags : CLEAN_TAGS_DEFAULT;
+    return raw.split(/[,，\s]+/).map(t => t.trim().replace(/[^\w\u4e00-\u9fa5-]/g, '')).filter(Boolean);
+}
+function cleanForSummary(text) {
+    let t = String(text == null ? '' : text);
+    if (!settings || settings.cleanForSummary === false) return t.trim();
+    for (const tag of cleanTagList()) {
+        t = t.replace(new RegExp('<' + tag + '(\\s[^>]*)?>[\\s\\S]*?</' + tag + '>', 'gi'), ' '); // 整块去掉（含内容）
+        t = t.replace(new RegExp('</?' + tag + '(\\s[^>]*)?/?>', 'gi'), ' ');                           // 落单的开/闭标签
+    }
+    t = t.replace(/<!--[\s\S]*?-->/g, ' ');       // HTML 注释
+    t = t.replace(/```[\s\S]*?```/g, ' ');        // 围栏代码块（状态栏常放在里面）
+    t = t.replace(/<\/?[a-zA-Z][^>]*>/g, '');       // 其余 HTML 标签只去标签、留文字（<content>/<p> 这类包裹正文的）
+    t = t.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    t = t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+    return t.trim();
+}
+
 // budgetTokens=可用输入 token 预算；传 0（未知上下文）退化为按 maxChars 字符截断（旧行为）。
 function buildSummaryWindowBudgeted(sel, budgetTokens, maxChars) {
     const tokMode = budgetTokens > 0;
     const cap = tokMode ? budgetTokens : Math.max(1, Math.floor(Number(maxChars) || 1));
     const buildLine = (x) => {
-        const text = (x.m && typeof x.m.mes === 'string') ? x.m.mes : '';
+        const text = (x.m && typeof x.m.mes === 'string') ? cleanForSummary(x.m.mes) : '';
         const head = '【第' + (x.i + 1) + '楼】' + (x.m.name || (x.m.is_user ? '用户' : '角色')) + '：';
         const bodyCap = Math.max(1, cap - countTokens(head).tokens - (tokMode ? TOKEN_EST.overheadPerMessage : 0));
         const body = tokMode ? truncateTextToTokens(text, bodyCap) : (text.length > bodyCap ? text.slice(0, bodyCap) : text);
@@ -3029,7 +3053,8 @@ function buildCompressTranscript(items, chunkMax, chunkMaxTokens) {
         if (!m || typeof m.mes !== 'string') continue;
         const label = isSysMsg(m) ? '系统' : (m.name || (m.is_user ? '用户' : '角色'));
         const head = '【第' + ((it.i != null ? it.i : 0) + 1) + '楼】' + label + '：';
-        const text = m.mes.trim();
+        const text = cleanForSummary(m.mes);
+        if (!text) continue; // 清洗后什么都没剩（纯状态栏的消息），不发给摘要模型
         const bodyCap = Math.max(1, cap - countTokens(head).tokens - (tokMode ? TOKEN_EST.overheadPerMessage : 0));
         const line = head + (tokMode ? truncateTextToTokens(text, bodyCap) : (text.length > bodyCap ? text.slice(0, bodyCap) : text));
         const cost = costOf(line);
@@ -6541,6 +6566,14 @@ function buildPanel() {
       <div class="st-sd__pane" data-pane="summary" style="display:none">
         <div class="st-sd__summary-status"></div>
         <div class="st-sd__toolbar st-sd__trim-row">
+          <label class="st-sd__switch"><input type="checkbox" class="st-sd__clean-toggle"><span class="st-sd__switch-slider"></span></label>
+          <span class="st-sd__label">摘要前剔除状态栏 / HTML / 思维链</span>
+        </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
+          <span class="st-sd__label">要剔除的标签</span>
+          <input type="text" class="st-sd__clean-tags" spellcheck="false" placeholder="如 status,details,StatusBlock（逗号分隔）">
+        </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
           <label class="st-sd__switch"><input type="checkbox" class="st-sd__floorauto-toggle"><span class="st-sd__switch-slider"></span></label>
           <span class="st-sd__label">每轮结束后自动给这一层写摘要（每轮多调用一次摘要模型）</span>
         </div>
@@ -6944,6 +6977,8 @@ function bindPanelEvents() {
         maybeRollupHistory();
     });
     // 发送时裁剪旧楼层：开关 + 保留层数
+    panel.on('change', '.st-sd__clean-toggle', function () { settings.cleanForSummary = this.checked; saveSettings(); });
+    panel.on('change', '.st-sd__clean-tags', function () { settings.cleanTags = String(this.value || '').trim(); saveSettings(); });
     panel.on('change', '.st-sd__floorauto-toggle', function () { settings.autoFloorSummary = this.checked; saveSettings(); });
     panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); syncHiddenFloors(); });
     panel.on('click', '.st-sd__unhide-all', async function () {
@@ -7949,6 +7984,9 @@ function renderTrimState() {
     $('#st-serendipity .st-sd__hist-state').text('当前注入约 ' + block.length + ' 字' + (ch.length ? ' · 已合并 ' + ch.filter(c => c.level === 1).length + ' 章' + (ch.some(c => c.level > 1) ? ' / ' + ch.filter(c => c.level > 1).length + ' 卷' : '') : ''));
     $('#st-serendipity .st-sd__trim-toggle').prop('checked', settings.trimPrompt !== false);
     $('#st-serendipity .st-sd__floorauto-toggle').prop('checked', settings.autoFloorSummary !== false);
+    $('#st-serendipity .st-sd__clean-toggle').prop('checked', settings.cleanForSummary !== false);
+    const ct = $('#st-serendipity .st-sd__clean-tags');
+    if (ct.length && document.activeElement !== ct[0]) ct.val(typeof settings.cleanTags === 'string' ? settings.cleanTags : CLEAN_TAGS_DEFAULT);
     const inp = $('#st-serendipity .st-sd__trim-keep');
     if (inp.length && document.activeElement !== inp[0]) inp.val(settings.trimKeepFloors || 30);
     const hid = hiddenCount();
