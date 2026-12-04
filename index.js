@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.7'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.19.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -987,11 +987,42 @@ async function callCustomApi({ prompt, systemPrompt, cfg }) {
     if (!out) throw new Error('返回内容为空');
     return out;
 }
+// 副 API：每个文本任务可单独设一个副提供方+模型（存在 modelRoot().fallbackBindings）。
+// force=false 时只有勾了「自动切换」才返回；force=true 用于「测试」按钮，不管勾没勾都测副 API。
+function getFallbackCfg(taskId, force) {
+    const r = modelRoot();
+    const f = r.fallbackBindings && r.fallbackBindings[taskId];
+    if (!f || (!f.auto && !force) || !f.providerId || !f.modelId) return null;
+    const p = findProvider(f.providerId);
+    if (!p || !p.baseUrl || p.enabled === false) return null;
+    const primary = getTaskCfg(taskId);
+    if (primary.providerId === p.id && primary.model === f.modelId) return null; // 副 = 主，换了也没意义
+    return { url: p.requestEndpoint || p.baseUrl, key: p.key || '', model: f.modelId, providerId: p.id };
+}
+// 主 API 调用；主失败（超时 / HTTP 错误 / 返回为空）且该任务开了自动切换，就用副 API 再试一次（只试一次）。
+// 两边都失败时错误信息里带上两边的原因，方便判断是哪一家的问题。
+async function callTaskWithFallback(taskId, { prompt, systemPrompt }) {
+    const primary = getTaskCfg(taskId);
+    try {
+        return await callCustomApi({ prompt, systemPrompt, cfg: primary });
+    } catch (e1) {
+        const fb = getFallbackCfg(taskId, false);
+        if (!fb) throw e1;
+        const why = safeErrorText(e1, primary.key);
+        try {
+            const out = await callCustomApi({ prompt, systemPrompt, cfg: fb });
+            toastr.info('主 API 失败（' + why + '），已自动改用副 API「' + fb.model + '」完成', undefined, { timeOut: 8000 });
+            return out;
+        } catch (e2) {
+            throw new Error('主 API 失败：' + why + '；副 API 也失败：' + safeErrorText(e2, fb.key));
+        }
+    }
+}
 async function callLLM({ prompt, systemPrompt }) {
     if (!taskConfigured('memory_summary')) {
         throw new Error('未配置「记忆总结」模型（不会回退到聊天 API）');
     }
-    return callCustomApi({ prompt, systemPrompt, cfg: getTaskCfg('memory_summary') });
+    return callTaskWithFallback('memory_summary', { prompt, systemPrompt });
 }
 
 // ---------------- Token 预算模块（Phase 3，纯逻辑，可离线测试） ----------------
@@ -1373,6 +1404,19 @@ function renderTaskEditor(taskId) {
     const curProvider = b && findProvider(b.providerId) ? b.providerId : (providers[0] ? providers[0].id : '');
     const cached = (curProvider && r.modelCache && r.modelCache[curProvider] && Array.isArray(r.modelCache[curProvider].list)) ? r.modelCache[curProvider].list : [];
     const dlOpts = cached.map(m => '<option value="' + escapeHtml(m.id) + '"></option>').join('');
+    // 副 API（仅文本任务）：主失败时可自动改用它重试一次
+    const fb = (taskId !== 'embedding' && r.fallbackBindings && r.fallbackBindings[taskId]) || null;
+    const fbBlock = taskId === 'embedding' ? '' :
+        '<div class="st-sd__mform st-sd__mform--fallback">'
+        + '<div class="st-sd__mrow"><div class="st-sd__mrow-main">'
+        + '<span class="st-sd__mrow-model">副 API：' + (fb ? escapeHtml(fb.modelId) : '（未设置）') + '</span>'
+        + '<span class="st-sd__mrow-src">' + (fb ? (fb.auto ? '主失败时自动启用' : '仅手动测试，不自动切换') : '') + '</span></div></div>'
+        + '<label class="st-sd__mform-row"><span class="st-sd__mform-name">副提供方</span><select class="st-sd__fprov" data-task="' + taskId + '">' + providers.map(p => '<option value="' + escapeHtml(p.id) + '"' + (fb && fb.providerId === p.id ? ' selected' : '') + '>' + escapeHtml(p.name || p.id) + '</option>').join('') + '</select></label>'
+        + '<label class="st-sd__mform-row"><span class="st-sd__mform-name">副模型</span><input type="text" class="st-sd__fmodel" data-task="' + taskId + '" value="' + (fb ? escapeHtml(fb.modelId) : '') + '" placeholder="副模型名（可与主模型不同）" autocomplete="off"></label>'
+        + '<label class="st-sd__mform-row"><span class="st-sd__mform-name">自动切换</span><input type="checkbox" class="st-sd__fauto" data-task="' + taskId + '"' + (fb && fb.auto ? ' checked' : '') + '> 主 API 失败（超时 / 报错 / 返回为空）时，自动改用副 API 重试一次（会多花一次副 API 的额度）</label>'
+        + '<div class="st-sd__mform-row st-sd__mform-btns">'
+        + '<button type="button" class="st-sd__mbtn st-sd__fbind" data-task="' + taskId + '">保存副 API</button>'
+        + '<button type="button" class="st-sd__mbtn st-sd__fclear" data-task="' + taskId + '"' + (fb ? '' : ' disabled') + '>清除副 API</button></div></div>';
     el.html(sdSec(String(TASK_IDS.indexOf(taskId) + 1).padStart(2, '0'), TASK_LABELS[taskId] + '任务', TASK_CODES[taskId])
         + '<div class="st-sd__mrow"><div class="st-sd__mrow-main">'
         + '<span class="st-sd__mrow-model">当前：' + (eff.model ? escapeHtml(eff.model) : '（未配置）') + '</span>'
@@ -1385,6 +1429,7 @@ function renderTaskEditor(taskId) {
         + '<button type="button" class="st-sd__mbtn st-sd__mbind" data-task="' + taskId + '">绑定</button>'
         + '<button type="button" class="st-sd__mbtn st-sd__mauto" data-task="' + taskId + '">自动选择</button>'
         + '<button type="button" class="st-sd__mbtn st-sd__mclear" data-task="' + taskId + '"' + (b ? '' : ' disabled') + '>清除绑定</button></div></div>'
+        + fbBlock
         + '<div class="st-sd__hint">' + (taskId === 'embedding' ? '向量任务需要 embedding 模型（别填对话模型）。' : '对话类任务：别选 embedding 模型。') + '绑定后，这个任务只走这里选的提供方+模型，不再回退旧配置。</div>');
 }
 function renderModelProviders() {
@@ -2794,7 +2839,7 @@ async function summarizeLastRound() {
     isSummarizing = true;
     try {
         const { systemPrompt, prompt } = buildSummaryPrompt(transcript, lastUserMsg.name || '用户', lastCharMsg.name || '角色', settings.storyTime);
-        const raw = await callCustomApi({ prompt, systemPrompt, cfg: getTaskCfg('memory_summary') });
+        const raw = await callTaskWithFallback('memory_summary', { prompt, systemPrompt });
         if (currentDataKey() !== keyBefore || settings !== stBefore) {
             console.warn('[Serendipity] 总结期间切换了聊天/角色，本次结果已丢弃，不会写入当前聊天');
             settleSummaryTx(summaryTx, 'invalidated', '切换聊天/角色');
@@ -3033,7 +3078,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             const { systemPrompt, prompt } = buildSummaryPrompt(win.transcript, lastUserMsg.name || '用户', lastCharMsg.name || '角色', settings.storyTime);
             let raw;
             try {
-                raw = await callCustomApi({ prompt, systemPrompt, cfg: getTaskCfg('memory_summary') });
+                raw = await callTaskWithFallback('memory_summary', { prompt, systemPrompt });
             } catch (e) {
                 console.warn('[Serendipity] 手动区间总结第 ' + (g[0].i + 1) + '~' + (g[g.length - 1].i + 1) + ' 楼失败：', e);
                 toastr.warning('总结第 ' + (g[0].i + 1) + '~' + (g[g.length - 1].i + 1) + ' 楼失败：' + safeErrorText(e) + '（已跳过，可重试）');
@@ -3132,7 +3177,7 @@ async function compressChunk(text) {
         '3. 只压缩掉寒暄、日常琐事、明显重复的内容（其余有剧情意义的信息都保留）。',
         '4. 用中文、第三人称叙述，按时间先后顺序；若输入本身是摘要，请合并成一段完整、不重复、时间线连贯的详细摘要。',
     ].join('\n');
-    const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+    const raw = await callTaskWithFallback('incremental_digest', { prompt: text, systemPrompt });
     const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
     if (!out) throw new Error('压缩总结返回空内容');
     return out;
@@ -3488,7 +3533,7 @@ async function rollupText(items, level) {
     let lastErr;
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-            const raw = await callCustomApi({ prompt, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+            const raw = await callTaskWithFallback('incremental_digest', { prompt, systemPrompt });
             const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
             if (out) return out;
             throw new Error('合并返回空内容');
@@ -4237,7 +4282,7 @@ async function summarizeFloorDetail(text) {
     let lastErr;
     for (let attempt = 1; attempt <= 5; attempt++) {
         try {
-            const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+            const raw = await callTaskWithFallback('incremental_digest', { prompt: text, systemPrompt });
             const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
             if (!out) throw new Error('单层总结返回空内容');
             return out;
@@ -4508,7 +4553,7 @@ async function diaryChunk(text, who) {
     let lastErr;
     for (let attempt = 1; attempt <= 5; attempt++) {
         try {
-            const raw = await callCustomApi({ prompt: text, systemPrompt, cfg: getTaskCfg('incremental_digest') });
+            const raw = await callTaskWithFallback('incremental_digest', { prompt: text, systemPrompt });
             const out = String(raw || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim().slice(0, 700);
             if (!out) throw new Error('日记生成返回空内容');
             return out;
@@ -7341,6 +7386,36 @@ function bindPanelEvents() {
         bindModelToTask(taskId, providerId, modelId, '手动绑定');
         toastr.success('已绑定：' + modelId);
     });
+    panel.on('click', '.st-sd__fbind', function () {
+        const taskId = String($(this).data('task'));
+        const providerId = String(panel.find('.st-sd__fprov[data-task="' + taskId + '"]').val() || '');
+        const modelId = String(panel.find('.st-sd__fmodel[data-task="' + taskId + '"]').val() || '').trim();
+        const auto = panel.find('.st-sd__fauto[data-task="' + taskId + '"]').is(':checked');
+        if (!providerId || !modelId) { toastr.warning('请选择副提供方并填写副模型名'); return; }
+        const r = modelRoot();
+        r.fallbackBindings = r.fallbackBindings || {};
+        r.fallbackBindings[taskId] = { providerId, modelId, auto, updatedAt: Date.now() };
+        saveSettings();
+        renderTaskEditor(taskId);
+        toastr.success('已保存副 API：' + modelId + (auto ? '（主失败时自动启用）' : '（仅手动，不自动切换）'));
+    });
+    panel.on('change', '.st-sd__fauto', function () {
+        const taskId = String($(this).data('task'));
+        const r = modelRoot();
+        const fb = r.fallbackBindings && r.fallbackBindings[taskId];
+        if (!fb) { toastr.warning('请先保存副 API'); this.checked = false; return; }
+        fb.auto = this.checked;
+        saveSettings();
+        renderTaskEditor(taskId);
+    });
+    panel.on('click', '.st-sd__fclear', function () {
+        const taskId = String($(this).data('task'));
+        const r = modelRoot();
+        if (r.fallbackBindings) delete r.fallbackBindings[taskId];
+        saveSettings();
+        renderTaskEditor(taskId);
+        toastr.info('已清除副 API');
+    });
     panel.on('click', '.st-sd__mclear', function () {
         const taskId = String($(this).data('task'));
         const r = modelRoot();
@@ -7380,6 +7455,8 @@ function bindPanelEvents() {
         const r = modelRoot();
         let touched = false;
         for (const taskId of TASK_IDS) {
+            const fb = r.fallbackBindings && r.fallbackBindings[taskId];
+            if (fb && fb.providerId === providerId) { delete r.fallbackBindings[taskId]; touched = true; }
             const b = r.taskBindings && r.taskBindings[taskId];
             if (b && b.providerId === providerId) { delete r.taskBindings[taskId]; touched = true; }
         }
@@ -7413,7 +7490,13 @@ function bindPanelEvents() {
                 const cfg = getTaskCfg(taskId);
                 if (!cfg.url || !cfg.model) { toastr.warning('该任务还没配好模型'); return; }
                 const out = await callCustomApi({ prompt: '请回复"OK"两个字母。', cfg });
-                toastr.success('连接成功：' + String(out).trim().slice(0, 30));
+                let fbMsg = '', fbFail = false;
+                const fb = getFallbackCfg(taskId, true); // 配了副 API 就一起测，方便判断是哪一家的问题
+                if (fb) {
+                    try { await callCustomApi({ prompt: '请回复"OK"两个字母。', cfg: fb }); fbMsg = '；副 API「' + fb.model + '」也连通'; }
+                    catch (e2) { fbFail = true; fbMsg = '；副 API 失败：' + safeErrorText(e2, fb.key); }
+                }
+                toastr[fbFail ? 'warning' : 'success']('主 API 连接成功：' + String(out).trim().slice(0, 30) + fbMsg);
             }
         } catch (e) { toastr.error('连接失败：' + safeErrorText(e)); }
         finally { btn.prop('disabled', false); }
