@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.19.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.19.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -352,7 +352,7 @@ function freshCharSettings() {
         summarizedSources: [],  // 已总结的消息来源键（messageSig）：停止收集永久记忆后，用这个轻量标记做幂等恢复（T002），不存正文
         memoryEnabled: true,    // 自动记忆开关
         summarizeEvery: 1,      // 每 N 轮总结一次（1=每轮都总结）
-        summaryTranscriptMax: 24000, // 单次总结发给模型的对话字数上限（开场白与最新两条一定保留，中间超出的省略；可在「记忆」页按模型上下文调整）
+        summaryTranscriptMax: 10000, // 单次总结发给模型的对话字数上限（开场白与最新两条一定保留，中间超出的省略；可在「记忆」页按模型上下文调整）
         tokenBudget: {          // Token 预算（Phase 3）：按任务所选模型上下文计算，0=自动；未配真实 tokenizer 时用保守估算并标记 estimated
             inputTokenBudget: 0,    // 单次任务输入预算（含历史正文），0=按模型上下文自动
             outputTokenBudget: 0,   // 输出预算（摘要/总结结果），0=按模型上下文自动
@@ -593,7 +593,8 @@ function normalizeCharSettings(cs) {
     if (cs.memoryEnabled === undefined) cs.memoryEnabled = true;
     if (!(cs.summarizeEvery >= 1)) cs.summarizeEvery = 1;
     else cs.summarizeEvery = Math.floor(cs.summarizeEvery);
-    if (!(cs.summaryTranscriptMax >= 2000)) cs.summaryTranscriptMax = 24000;
+    if (!(cs.summaryTranscriptMax >= 2000)) cs.summaryTranscriptMax = 10000;
+    else if (cs.summaryTranscriptMax === 24000) cs.summaryTranscriptMax = 10000; // 旧默认 24000 易超时（网关 524 / 120 秒），统一降到新默认
     else cs.summaryTranscriptMax = Math.floor(cs.summaryTranscriptMax);
     // P3：Token 预算规范化（全部非负；ratio 夹到 0~1）
     cs.tokenBudget = (cs.tokenBudget && typeof cs.tokenBudget === 'object' && !Array.isArray(cs.tokenBudget)) ? cs.tokenBudget : {};
@@ -2766,7 +2767,7 @@ function pendingSummaryTokens() {
     return sumMessageTokens(chat.slice(Math.max(0, start)).map(m => ({ m })).filter(x => x.m && typeof x.m.mes === 'string' && x.m.mes.trim() && !isSysMsg(x.m)));
 }
 
-const SUMMARY_TRANSCRIPT_MAX = 24000; // 单次总结发给模型的对话字数默认上限（可在「记忆」页按模型上下文调整）
+const SUMMARY_TRANSCRIPT_MAX = 10000; // 单次总结发给模型的对话字数默认上限（可在「记忆」页按模型上下文调整）
 const SUMMARY_FAIL_LIMIT = 3;         // 同一聊天连续失败这么多次后提醒一次（不再跳过：余额不足/接口故障时不丢记忆，恢复后自动补上）
 const summaryFailStreak = {};
 function noteSummaryFailure(st, key, lastIdx) {
