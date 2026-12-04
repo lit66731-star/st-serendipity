@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.18.6'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.18.7'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -7130,12 +7130,20 @@ function bindPanelEvents() {
     panel.on('change', '.st-sd__floorauto-toggle', function () { settings.autoFloorSummary = this.checked; saveSettings(); });
     panel.on('change', '.st-sd__trim-toggle', function () { settings.trimPrompt = this.checked; saveSettings(); renderTrimState(); syncHiddenFloors(); });
     panel.on('click', '.st-sd__unhide-all', async function () {
-        settings.trimPrompt = false;
-        saveSettings();
-        await syncHiddenFloors(); // 关闭后同步会把插件隐藏的全部恢复
-        renderTrimState();
-        renderLedger();
-        toastr.success('已恢复显示所有被插件隐藏的旧楼层，自动隐藏已关闭');
+        const btn = $(this);
+        btn.prop('disabled', true);
+        try {
+            const n = await unhideAllFloors();
+            renderTrimState();
+            renderLedger();
+            if (n) toastr.success('已恢复显示 ' + n + ' 条被插件隐藏的旧楼层，自动隐藏已关闭');
+            else toastr.info('没有需要恢复的旧楼层，自动隐藏已关闭');
+        } catch (e) {
+            console.error('[Serendipity] 取消隐藏失败：', e);
+            toastr.error('取消隐藏失败：' + safeErrorText(e));
+        } finally {
+            btn.prop('disabled', false);
+        }
     });
     panel.on('change', '.st-sd__trim-keep', function () {
         let v = parseInt(this.value, 10);
@@ -8060,6 +8068,23 @@ function renderLedger() {
 function isSysMsg(m) { return !!(m && m.is_system && !(m.extra && m.extra.sd_hidden)); }
 function hiddenCount() { return Array.isArray(chat) ? chat.filter(m => m && m.extra && m.extra.sd_hidden).length : 0; }
 function setMesDom(i, hidden) { try { $('#chat .mes[mesid="' + i + '"]').attr('is_system', String(!!hidden)); } catch (_) { /* 忽略 */ } }
+// 取消隐藏：直接扫整个聊天（不依赖楼层表、不受同步忙碌标记影响），把插件隐藏过的消息全部恢复，
+// 关闭自动隐藏，保存后重新加载聊天，让界面与磁盘数据一致。返回恢复的条数。
+async function unhideAllFloors() {
+    if (!settings || !Array.isArray(chat)) return 0;
+    settings.trimPrompt = false;
+    saveSettings();
+    if (hideSyncTimer) { clearTimeout(hideSyncTimer); hideSyncTimer = 0; }
+    let n = 0;
+    chat.forEach((m, i) => {
+        if (m && m.extra && m.extra.sd_hidden) { m.is_system = false; delete m.extra.sd_hidden; setMesDom(i, false); n++; }
+    });
+    if (n) {
+        await saveChatConditional();
+        await reloadCurrentChat();
+    }
+    return n;
+}
 let hideSyncBusy = false, hideSyncTimer = 0;
 function scheduleHideSync() {
     if (hideSyncTimer) clearTimeout(hideSyncTimer);
