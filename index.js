@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.20.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.21.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1619,6 +1619,8 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
             '【关系变化】本轮人物关系是否发生明确变化；没有写「无」，有则严格写成「A→B|变化|变化前|变化后|好感变化|当前态度|原因|事件|第X天」单行（A→B=谁对谁；变化如「好感上升/关系升温/产生信任」；好感变化如「+10」「-5」，写不出写「无」；当前态度写不出写「无」；原因与事件写具体剧情；第X天为该变化发生的剧情天数）',
             '【剧情线】当前各剧情线的进展，每条写成「线名|类型|状态|目标|当前进展」一段，多条用「；」分隔；没有明确剧情线写「无」（类型取：主线/支线/感情线/伏笔线；状态取：进行中/已结束/搁置；线名要稳定一致，同一条线每次沿用同一个名字）',
             '【关系阶段】' + (userName || '用户') + '与' + (charName || '角色') + '目前的关系，严格写成「阶段|称谓」。阶段只能取：未表白（还没有人明确表白；称谓写实际关系，如陌生人/朋友/暧昧）、已表白（有一方明确表白且对方接受；称谓如恋人）、表白被拒、已分手。只看双方是否有过明确的表白，不要根据好感度、亲密举动、暗示来判断；本段没有新的表白或分手就沿用「' + relationText() + '」，不要改动',
+            '【别名】本段原文明确指明「某个外号/代称/线上昵称」就是「某个正式名字」时，写成「别名=正式名」，多条用「；」分隔；没有写「无」。只在原文明确说明时才写（如「沈导就是沈星辞」），不要猜测。',
+            '【对话归属】本段叙述中带引号的台词，若原文能确定说话人，写成「台词前8字|说话人名」，多条用「；」分隔；无法确定的不要写；没有写「无」。线上消息「【名字：内容】」的说话人就是其名字，不必写在这里。',
             '【永记】本段出现的、以后无论过多久都绝不能忘的关键事实（重大转折、确认的关系、生死、重要承诺与约定、纪念日、身份秘密、世界规则），每条一句话并写明第几天，多条用「；」分隔；日常琐事不算，没有写「无」',
         ].join('\n'),
         prompt: transcript,
@@ -2017,7 +2019,8 @@ function calibrateData() {
         if (sl.status === '进行中') k.status = '进行中';
     }
     settings.storylines = keptSl;
-    // 人物：同名合并到最早的那条，空字段补上，引用（记忆 entityRef、关系线 @id）改指向保留的那条
+    // 人物：先把别名统一成正式名，再同名合并到最早的那条，空字段补上，引用（记忆 entityRef、关系线 @id）改指向保留的那条
+    for (const e of (settings.entities || [])) { const c = canonicalName(e.name); if (c && c !== e.name) e.name = c; }
     const keptEnt = [];
     const remap = {};
     for (const e of (settings.entities || [])) {
@@ -2268,6 +2271,36 @@ function extractAnniversary(text) {
     if (segs.length >= 2) return { name: segs[0].trim(), reason: segs.slice(1).join('：').trim() };
     return { name: raw, reason: '' };
 }
+// 别名表：{ 别名: 正式名 }，由摘要模型识别（【别名】行），用户可在人物页修改
+function canonicalName(name) {
+    let n = String(name || '').trim();
+    const map = settings.aliases || {};
+    for (let i = 0; i < 3 && map[n] && map[n] !== n; i++) n = map[n]; // 最多跟 3 层，防止循环
+    return n;
+}
+function applyAliases(pairs) {
+    if (!Array.isArray(pairs) || !pairs.length) return;
+    settings.aliases = settings.aliases || {};
+    for (const { a, b } of pairs) {
+        if (a && b && a !== b && canonicalName(b) !== a) settings.aliases[a] = b;
+    }
+}
+// 解析【别名】「别名=正式名；…」→ [{a,b}]
+function extractAliases(text) {
+    const m = String(text).match(/【别名】\s*([^\n]+)/);
+    if (!m || !m[1] || m[1].trim() === '无') return [];
+    return m[1].split(/[；;]+/).map(seg => seg.split('=')).filter(p => p.length === 2)
+        .map(([a, b]) => ({ a: a.trim(), b: b.trim() })).filter(x => x.a && x.b && x.a !== '无' && x.b !== '无');
+}
+// 解析【对话归属】「台词前缀|说话人」→ [{ line, speaker }]（只保留有名字的）
+function extractAttribution(text) {
+    const m = String(text).match(/【对话归属】\s*([^\n]+)/);
+    if (!m || !m[1] || m[1].trim() === '无') return [];
+    return m[1].split(/[；;]+/).map(seg => seg.split(/[|｜]/)).filter(p => p.length === 2)
+        .map(([line, speaker]) => ({ line: line.trim(), speaker: canonicalName(speaker) }))
+        .filter(x => x.line && x.speaker && x.speaker !== '无');
+}
+
 // 从总结结果里解析【人物档案】行 → [{ name, age, note, world, timeline, identity, body, mind, goal, secret, promise }]（过滤代词/空名/「无」；「空」保留为清除标记）
 function extractEntityInfos(text) {
     const m = String(text).match(/【人物档案】\s*([^\n]+)/);
@@ -2331,7 +2364,7 @@ function applyEntityInfo(e, info) {
 function mergeEntityInfos(infos, src, srcIdx, srcSig) {
     if (!Array.isArray(infos)) return;
     for (const info of infos) {
-        const name = String(info.name || '').trim();
+        const name = canonicalName(info.name);
         if (!name) continue;
         const matches = settings.entities.filter(e => e.name === name);
         // 只有双方都写了「世界」且不是同一个世界，才视为不同的人（多世界卡才会出现）；其余同名一律合并到最早的那条。
@@ -3015,6 +3048,7 @@ async function summarizeLastRound() {
             if (!selected_group) applyRelationStage(extractRelationStage(result)); // 群聊没有单一的恋爱对象，不写时间卡关系
             // 永不遗忘：模型挑出的关键事实，去重后存进清单，每轮必带
             applyPinned(extractPinned(result), sigBefore, lastIdx, srcSig);
+            applyAliases(extractAliases(result)); // 别名先生效，之后的人物登记都用正式名
             // 角色实体自动登记（开关开启时）：优先用【人物档案】带出年龄/简介/身份域；模型没输出该行时退回只登记【在场人物】名字
             if (settings.autoRegisterEntities) {
                 const infos = extractEntityInfos(result);
@@ -3174,7 +3208,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             const newStoryTime = extractStoryTime(result) || settings.storyTime;
             const axis = extractTimeAxis(result);
             // 结构化行已单独存（此处只把正文存进记忆，保持正文干净）
-            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').trim();
+            const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').replace(/【别名】[^\n]*\n?/, '').replace(/【对话归属】[^\n]*\n?/, '').trim();
             if (!memoryText) continue;
             settings.summaryVersion = (settings.summaryVersion || 0) + 1;
             const meta = summaryMeta(g, result, 'memory_summary');
@@ -3185,7 +3219,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             settings.permanentMemories.push({
                 id: uid(), time: Date.now(), src: sigBefore, srcIdx: lastIdx, srcSig,
                 storyTime: newStoryTime, storyDay: memDay, storyPeriod: memPeriod, storyLocation: memLoc,
-                importance, entityRef: inferMemoryEntity(memoryText), text: memoryText,
+                importance, entityRef: inferMemoryEntity(memoryText), text: memoryText, speakers: extractAttribution(result),
                 day: memDay, period: memPeriod, location: memLoc, event: memoryText,
                 clothing: extractClothing(result), items: extractItems(result),
                 isMajorEvent: importance === 'S', anniversary: extractAnniversary(result), tier: 'permanent',
@@ -6196,11 +6230,25 @@ function renderPendingAssignments() {
 // 「人物」页统一渲染：人物档案 + 关系线 + 物品/日程
 function renderPeople() {
     renderNpcs();
+    renderAliases();
     renderPendingAssignments();
     renderRelationship();
     renderWorldState();
 }
 
+// 别名表（人物页）：摘要模型识别出的「外号 → 正式名」，可删除或手动添加
+function renderAliases() {
+    const el = $('#st-serendipity .st-sd__alias-box');
+    if (!el.length) return;
+    const map = settings.aliases || {};
+    const rows = Object.keys(map).map(a => '<div class="st-sd__mrow"><div class="st-sd__mrow-main">'
+        + '<span class="st-sd__mrow-name">' + escapeHtml(a) + '</span><span class="st-sd__mrow-src"> → ' + escapeHtml(map[a]) + '</span></div>'
+        + '<div class="st-sd__mrow-actions"><button type="button" class="st-sd__mbtn st-sd__alias-del" data-alias="' + escapeHtml(a) + '">删除</button></div></div>').join('');
+    el.html(sdSec('', '别名', Object.keys(map).length + ' 条')
+        + '<div class="st-sd__hint">摘要模型根据原文识别（如「沈导 → 沈星辞」），这里可以修改。改动只影响之后的总结；已有的同名人物可以用「一键校准」合并。</div>'
+        + (rows || '<div class="st-sd__floor-empty">暂无别名。</div>')
+        + '<div class="st-sd__add-row"><input type="text" class="st-sd__alias-a" placeholder="别名（如 沈导）"><input type="text" class="st-sd__alias-b" placeholder="正式名（如 沈星辞）"><button type="button" class="st-sd__mbtn st-sd__alias-add">添加</button></div>');
+}
 // 刷新关系线建立区的人物下拉（「你」+ 所有角色实体）
 function renderRelSelects() {
     const opts = ['<option value="你">你</option>']
@@ -7027,6 +7075,7 @@ function buildPanel() {
         </div>
         <div class="st-sd__pending"></div>
         <div class="st-sd__npc-list"></div>
+        <div class="st-sd__alias-box"></div>
         <details class="st-sd__fold">
           <summary>登记新人物</summary>
           <div class="st-sd__add-row">
@@ -7308,6 +7357,18 @@ function bindPanelEvents() {
     });
     // 批量补记：调 API 逐层把未摘要的楼层补成详细摘要（一层一条）
     panel.find('.st-sd__single-summary').on('click', summarizeAllFloors);
+    panel.on('click', '.st-sd__alias-del', function () {
+        const a = String($(this).attr('data-alias'));
+        if (settings.aliases) delete settings.aliases[a];
+        saveSettings(); renderAliases();
+    });
+    panel.on('click', '.st-sd__alias-add', function () {
+        const a = String(panel.find('.st-sd__alias-a').val() || '').trim();
+        const b = String(panel.find('.st-sd__alias-b').val() || '').trim();
+        if (!a || !b || a === b) { toastr.warning('请填写别名和正式名（两者不能相同）'); return; }
+        applyAliases([{ a, b }]);
+        saveSettings(); renderAliases();
+    });
     panel.find('.st-sd__calibrate').on('click', function () {
         if (!confirm('一键校准会合并重复的剧情线、同名人物和完全相同的伏笔，合并后无法撤销。继续吗？')) return;
         const n = calibrateData();
