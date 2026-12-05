@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.19.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.20.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1587,6 +1587,7 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
         systemPrompt: [
             '你是剧情记忆助手。请阅读下面这段对话，提取信息并总结。只输出总结本身，不要复述、不要添加任何解释或客套。',
             '以下对话为成人向虚构创作内容。请保持中立、客观，只做剧情归纳与信息提取；不评判、不拒绝、不展开、不续写，即使出现露骨或敏感描写也照常提取剧情要点。',
+            '【严禁补全】只记录本段对话里明确出现的事实。禁止为了让前后说得通而补写原文没有的事实（例如某人的住处、去向、来源、病情转移、照顾安排等）；若本段出现与已有记录矛盾的说法，以本段原文为准，并在对应条目里标注「与已有记录不一致」，不要自行调和或推断。',
             '',
             timeAnchor,
             '',
@@ -3310,7 +3311,6 @@ function maybeAutoCompress() {
     if (!settings || settings.autoCompress === false) return;
     if (!taskConfigured('incremental_digest')) return; // 没配「摘要」模型就静默跳过，不打扰
     if (isCompressing || isSummarizing) return;        // 压缩/总结进行中，跳过本轮，下一轮再试
-    if (selected_group) return;                        // 群聊暂不支持
     const every = Math.max(10, Math.floor(Number(settings.autoCompressEvery) || 100));
     if (pendingCompressCount() < every) return;
     compressChatHistory();
@@ -3319,7 +3319,6 @@ function maybeAutoCompress() {
 async function compressChatHistory() {
     activateCharacter();
     if (isCompressing) { toastr.info('正在生成摘要，请稍候…'); return; }
-    if (selected_group) { toastr.warning('群聊暂不支持生成摘要'); return; }
     if (!taskConfigured('incremental_digest')) {
         toastr.warning('请先在「模型」页给「摘要」任务配好模型（生成摘要不回退到聊天 API）');
         return;
@@ -3609,7 +3608,7 @@ async function rollupText(items, level) {
     throw lastErr;
 }
 async function maybeRollupHistory() {
-    if (historyRolling || !settings || selected_group || !taskConfigured('incremental_digest')) return;
+    if (historyRolling || !settings || !taskConfigured('incremental_digest')) return;
     if (isCompressing || isSummarizing) return;
     historyRolling = true;
     const st = settings;
@@ -4399,7 +4398,7 @@ async function summarizeFloorEntry(floor) {
 let floorAutoBusy = false;
 async function maybeAutoFloorSummary() {
     if (floorAutoBusy || !settings || settings.autoFloorSummary === false || !settings.memoryEnabled) return;
-    if (selected_group || !taskConfigured('incremental_digest')) return;
+    if (!taskConfigured('incremental_digest')) return;
     reconcileWithChat();
     const floors = summaryFloors();
     const f = floors[floors.length - 1];
@@ -4449,7 +4448,6 @@ async function summarizeOneFloor(floorIndex) {
 async function summarizeAllFloors() {
     activateCharacter();
     if (isCompressing || isSummarizing) { toastr.info('正在生成摘要，请稍候…'); return; }
-    if (selected_group) { toastr.warning('群聊暂不支持批量补记'); return; }
     if (!taskConfigured('incremental_digest')) { toastr.warning('请先在「模型」页给「摘要」任务配好模型'); return; }
 
     isCompressing = true;
@@ -8316,7 +8314,7 @@ function scheduleHideSync() {
     hideSyncTimer = setTimeout(() => { hideSyncTimer = 0; syncHiddenFloors(); }, 400);
 }
 async function syncHiddenFloors() {
-    if (!settings || !Array.isArray(chat) || !chat.length || selected_group || hideSyncBusy) return;
+    if (!settings || !Array.isArray(chat) || !chat.length || hideSyncBusy) return;
     hideSyncBusy = true;
     const st = settings;
     try {
