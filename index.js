@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.19.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.19.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1983,11 +1983,93 @@ function extractStorylines(text) {
 }
 
 // 应用剧情线：按线名（忽略首尾空白与大小写）合并——新线追加、已有线更新状态/目标/当前进展/最后活跃日（startDay 只在新线时记录，历史不删不改）
+// 标题归一：去空白/标点/括号，去掉末尾「线/主线/支线」，用于判断是不是同一条剧情线
+function normTitle(s) {
+    return String(s || '').toLowerCase()
+        .replace(/[\s·・—\-_:：|｜「」『』【】《》“”"'‘’()（）,，.。!！?？~～]/g, '')
+        .replace(/(支线|主线|线)$/, '');
+}
+// 同一件事的不同写法：归一后相等，或较短的那个（至少 4 个字）包含在较长的里面
+function sameTitle(a, b) {
+    const x = normTitle(a), y = normTitle(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const short = x.length <= y.length ? x : y, long = x.length <= y.length ? y : x;
+    return short.length >= 4 && long.includes(short);
+}
+// 一键校准：合并同一件事的剧情线、同名人物（并把引用改到保留的那条上）、完全相同的伏笔。
+// 合并不可撤销，所以调用前要确认。返回各类合并的条数。
+function calibrateData() {
+    const out = { storylines: 0, entities: 0, relations: 0, foreshadows: 0 };
+    const minD = (a, b) => (a == null ? b : (b == null ? a : Math.min(a, b)));
+    const maxD = (a, b) => (a == null ? b : (b == null ? a : Math.max(a, b)));
+    // 剧情线：同一件事（标题归一后相同或互相包含）合并到最早的那条
+    const keptSl = [];
+    for (const sl of (settings.storylines || [])) {
+        const k = keptSl.find(x => x.title && sl.title && sameTitle(x.title, sl.title));
+        if (!k) { keptSl.push(sl); continue; }
+        out.storylines++;
+        k.startDay = minD(k.startDay, sl.startDay);
+        k.lastDay = maxD(k.lastDay, sl.lastDay);
+        if (!k.summary) k.summary = sl.summary || '';
+        if (!k.goal) k.goal = sl.goal || '';
+        if (sl.status === '进行中') k.status = '进行中';
+    }
+    settings.storylines = keptSl;
+    // 人物：同名合并到最早的那条，空字段补上，引用（记忆 entityRef、关系线 @id）改指向保留的那条
+    const keptEnt = [];
+    const remap = {};
+    for (const e of (settings.entities || [])) {
+        const name = String(e.name || '').trim();
+        const k = keptEnt.find(x => String(x.name || '').trim() === name);
+        if (!k) { keptEnt.push(e); continue; }
+        remap[e.id] = k.id;
+        out.entities++;
+        for (const f of Object.keys(e)) {
+            if (f === 'id' || f === 'name') continue;
+            if (typeof e[f] === 'string' && e[f] && !k[f]) k[f] = e[f];
+        }
+    }
+    settings.entities = keptEnt;
+    if (Object.keys(remap).length) {
+        for (const list of [settings.memories, settings.longMemories, settings.permanentMemories]) {
+            for (const m of (Array.isArray(list) ? list : [])) if (m && remap[m.entityRef]) m.entityRef = remap[m.entityRef];
+        }
+        const keptRel = [];
+        for (const l of (settings.relationshipLines || [])) {
+            if (l.a && l.a.startsWith('@') && remap[l.a.slice(1)] !== undefined) l.a = '@' + remap[l.a.slice(1)];
+            if (l.b && l.b.startsWith('@') && remap[l.b.slice(1)] !== undefined) l.b = '@' + remap[l.b.slice(1)];
+            const dup = keptRel.find(x => x.a === l.a && x.b === l.b);
+            if (!dup) { keptRel.push(l); continue; }
+            out.relations++;
+            dup.history = (dup.history || []).concat(l.history || []);
+            const lc = l.current || {};
+            if (!dup.current.relationship) dup.current.relationship = lc.relationship || '';
+            if (!dup.current.affection) dup.current.affection = lc.affection || '';
+            if (!dup.current.attitude) dup.current.attitude = lc.attitude || '';
+        }
+        settings.relationshipLines = keptRel;
+    }
+    // 伏笔：标题归一后完全相同才合并（不做包含判断，避免误删不同的伏笔）
+    const keptF = [];
+    for (const f of (settings.foreshadows || [])) {
+        if (keptF.some(x => normTitle(x.title) === normTitle(f.title))) { out.foreshadows++; continue; }
+        keptF.push(f);
+    }
+    settings.foreshadows = keptF;
+    return out;
+}
+
+// 两个世界名是否冲突：双方都有值，且归一后既不相等也不互相包含（「现代」与「现代都市」算同一个世界）
+function worldConflict(a, b) {
+    const x = normTitle(a), y = normTitle(b);
+    if (!x || !y) return false;
+    return !(x === y || x.includes(y) || y.includes(x));
+}
 function applyStorylines(list, src, srcIdx, srcSig) {
     if (!Array.isArray(list) || !list.length) return;
     for (const sl of list) {
-        const key = sl.title.trim().toLowerCase();
-        const existing = settings.storylines.find(x => x.title && x.title.trim().toLowerCase() === key);
+        const existing = settings.storylines.find(x => x.title && sameTitle(x.title, sl.title));
         if (existing) {
             const changed = existing.kind !== sl.kind || existing.status !== sl.status
                 || (sl.goal && sl.goal !== existing.goal)
@@ -2251,30 +2333,14 @@ function mergeEntityInfos(infos, src, srcIdx, srcSig) {
         const name = String(info.name || '').trim();
         if (!name) continue;
         const matches = settings.entities.filter(e => e.name === name);
-        if (matches.length === 0) {
+        // 只有双方都写了「世界」且不是同一个世界，才视为不同的人（多世界卡才会出现）；其余同名一律合并到最早的那条。
+        // 之前按身份/时间线文字比对，措辞稍有不同就新建一个同名人物，导致大量重复。
+        const fits = matches.filter(e => !worldConflict(info.world, e.world));
+        if (!fits.length) {
             settings.entities.push(stampSrc(entityFromInfo(name, info), src, srcIdx, srcSig));
-        } else if (matches.length === 1) {
-            const { score, overlap } = entityDomainScore(info, matches[0]);
-            if (overlap === 0 || score === overlap) { if (applyEntityInfo(matches[0], info)) stampSrc(matches[0], src, srcIdx, srcSig); }
-            else if (score === 0) settings.entities.push(stampSrc(entityFromInfo(name, info), src, srcIdx, srcSig));
-            else queueEntityAssignment(info, matches);
         } else {
-            // 同名多个：按身份域找唯一最佳归属
-            let best = null, bestScore = 0, unique = true;
-            for (const e of matches) {
-                const s = entityDomainScore(info, e).score;
-                if (s > bestScore) { bestScore = s; best = e; unique = true; }
-                else if (s === bestScore && s > 0) unique = false;
-            }
-            if (best && bestScore >= 1 && unique) {
-                if (applyEntityInfo(best, info)) stampSrc(best, src, srcIdx, srcSig);
-            } else if (bestScore === 0 && (info.world || info.timeline || info.identity)) {
-                // 无任何命中、但模型给了身份域：默认新建独立实体（域不同即不同人）
-                settings.entities.push(stampSrc(entityFromInfo(name, info), src, srcIdx, srcSig));
-            } else {
-                // 并列最高分、或模型没给身份域：无法确定归属，排队待人工确认
-                queueEntityAssignment(info, matches);
-            }
+            const e = fits[0];
+            if (applyEntityInfo(e, info)) stampSrc(e, src, srcIdx, srcSig);
         }
     }
 }
@@ -4239,7 +4305,8 @@ function openFloorModal(floorIndex) {
         overlay.find('.st-sd__floor-modal-status').attr('class', 'st-sd__floor-modal-status is-pending').text('未摘要');
         overlay.find('.st-sd__floor-modal-body').html('<div class="st-sd__floor-empty">这一层还没有摘要。</div>');
     }
-    overlay.find('.st-sd__floor-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__floor-redo" data-floor="' + f.index + '">' + (f.exact ? '重新生成这一层' : '补记这一层') + '</button></div>');
+    overlay.find('.st-sd__floor-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__floor-redo" data-floor="' + f.index + '">' + (f.exact ? '重新生成这一层' : '补记这一层') + '</button>'
+        + (f.status === 'done' && f.blockId ? ' <button type="button" class="st-sd__floor-edit" data-floor="' + f.index + '">手动编辑摘要</button>' : '') + '</div>');
     overlay.show();
 }
 
@@ -4533,7 +4600,38 @@ function openDiaryModal(diaryId) {
     overlay.find('.st-sd__diary-modal-body').html(d.text
         ? (head ? '<div class="st-sd__diary-head">' + head + '</div>' : '') + '<div class="st-sd__diary-text">' + escapeHtml(d.text).replace(/\n+/g, '</p><p>').replace(/^/, '<p>').replace(/$/, '</p>') + '</div>'
         : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
+    overlay.find('.st-sd__diary-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__diary-redo" data-id="' + escapeHtml(d.id) + '">重新生成这一天</button></div>');
     overlay.show();
+}
+// 旧日记没存原文范围：按这天的时间线条目推算（这天第一条 → 下一天第一条之前）
+function diaryRangeOf(d) {
+    if (typeof d.srcStart === 'number' && typeof d.srcEnd === 'number') return { s: d.srcStart, e: d.srcEnd };
+    const idxOf = t => (t && typeof t.srcIdx === 'number' ? t.srcIdx : null);
+    const same = settings.timeline.filter(t => t && t.day === d.day).map(idxOf).filter(x => x != null);
+    if (!same.length) return null;
+    const later = settings.timeline.filter(t => t && t.day != null && t.day > d.day).map(idxOf).filter(x => x != null);
+    const s = Math.min(...same);
+    const e = later.length ? Math.min(...later) - 1 : chat.length - 1;
+    return e >= s ? { s, e } : null;
+}
+// 重新生成某一天的日记（用户觉得写得不对时）：覆盖原文，保留日期、天气、地点
+async function regenerateDiaryEntry(diaryId) {
+    const d = (settings.diary || []).find(x => x.id === diaryId);
+    if (!d) return;
+    const rg = diaryRangeOf(d);
+    if (!rg) { toastr.warning('找不到这天对应的聊天记录，无法重新生成'); return; }
+    try {
+        const text = await generateDiaryEntry(d.day, rg.s, rg.e);
+        if (!text) { toastr.warning('这天的对话内容不够，写不出日记'); return; }
+        d.text = text; d.at = Date.now(); d.srcStart = rg.s; d.srcEnd = rg.e;
+        await saveSettingsImmediate();
+        renderDiary();
+        openDiaryModal(diaryId);
+        toastr.success('第 ' + d.day + ' 天的日记已重新生成');
+    } catch (e) {
+        console.error('[Serendipity] 日记重新生成失败：', e);
+        toastr.error('日记重新生成失败：' + safeErrorText(e));
+    }
 }
 function closeDiaryModal() {
     const overlay = $('#st-serendipity .st-sd__diary-overlay');
@@ -4634,7 +4732,7 @@ async function processPendingDiary() {
                     const dayItems = settings.timeline.filter(t => t && t.day === p.day);
                     const lastOfDay = dayItems[dayItems.length - 1] || {};
                     settings.diary.push({
-                        id: uid(), day: p.day, text, at: Date.now(),
+                        id: uid(), day: p.day, text, at: Date.now(), srcStart: p.startIdx, srcEnd: p.endIdx,
                         weekday: weekdayOf(lastOfDay.time) || weekdayOf(settings.storyTime),
                         weather: (settings.dayWeather && settings.dayWeather[p.day]) || '',
                         place: lastOfDay.location || '',
@@ -6783,6 +6881,7 @@ function buildPanel() {
         </div>
         <div class="st-sd__toolbar st-sd__summary-bar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
+          <button type="button" class="st-sd__calibrate" title="合并重复的剧情线、同名人物、完全相同的伏笔（不可撤销）">一键校准</button>
           <button type="button" class="st-sd__single-summary" title="调用摘要 API，逐层把还没摘要的楼层批量补成详细摘要（一层一条）">批量补记<svg viewBox="0 0 18 8" aria-hidden="true"><path d="M0 4h16M13 1l3 3-3 3"/></svg></button>
         </div>
         <div class="st-sd__summary-history"></div>
@@ -7201,6 +7300,17 @@ function bindPanelEvents() {
     });
     // 批量补记：调 API 逐层把未摘要的楼层补成详细摘要（一层一条）
     panel.find('.st-sd__single-summary').on('click', summarizeAllFloors);
+    panel.find('.st-sd__calibrate').on('click', function () {
+        if (!confirm('一键校准会合并重复的剧情线、同名人物和完全相同的伏笔，合并后无法撤销。继续吗？')) return;
+        const n = calibrateData();
+        const total = n.storylines + n.entities + n.relations + n.foreshadows;
+        saveSettings();
+        updatePromptInjection();
+        renderStorylines();
+        renderPeople();
+        renderForeshadows();
+        toastr[total ? 'success' : 'info']('校准完成：剧情线合并 ' + n.storylines + '，人物合并 ' + n.entities + '，关系线合并 ' + n.relations + '，伏笔合并 ' + n.foreshadows);
+    });
     // 点击楼层/区间/补记胶囊查看；弹窗关闭
     panel.on('click', '.st-sd__floor-pill', function () {
         const $t = $(this);
@@ -7212,6 +7322,37 @@ function bindPanelEvents() {
     panel.on('click', '.st-sd__hist-more', () => { summaryHistoryExpanded = !summaryHistoryExpanded; renderSummaryStatus(); });
     panel.on('click', '.st-sd__floor-overlay .st-sd__modal-cancel', closeFloorModal);
     panel.on('click', '.st-sd__floor-redo', function () { summarizeOneFloor(parseInt($(this).attr('data-floor'), 10)); });
+    // 手动编辑摘要：直接改这一层所在的剧情历史条目文本（会进入模型每轮读取的历史）
+    panel.on('click', '.st-sd__floor-edit', function () {
+        const floor = parseInt($(this).attr('data-floor'), 10);
+        const f = summaryFloors().find(x => x.index === floor);
+        const b = f && f.blockId ? (settings.charHistory || []).find(x => x.id === f.blockId) : null;
+        if (!b) return;
+        $('#st-serendipity .st-sd__floor-modal-body').html('<textarea class="st-sd__floor-edit-text" rows="12" spellcheck="false">' + escapeHtml(b.text || '') + '</textarea>'
+            + '<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__floor-save" data-block="' + escapeHtml(b.id) + '" data-floor="' + floor + '">保存修改</button> '
+            + '<button type="button" class="st-sd__floor-cancel" data-floor="' + floor + '">取消</button></div>');
+    });
+    panel.on('click', '.st-sd__floor-cancel', function () { openFloorModal(parseInt($(this).attr('data-floor'), 10)); });
+    panel.on('click', '.st-sd__floor-save', async function () {
+        const id = String($(this).attr('data-block'));
+        const floor = parseInt($(this).attr('data-floor'), 10);
+        const text = String($('#st-serendipity .st-sd__floor-edit-text').val() || '').trim();
+        const b = (settings.charHistory || []).find(x => x.id === id);
+        if (!b) { toastr.warning('找不到这条摘要，可能已被重新生成'); return; }
+        if (!text) { toastr.warning('摘要不能为空'); return; }
+        b.text = text;
+        b.edited = true;
+        await saveSettingsImmediate();
+        updatePromptInjection();
+        renderSummaryStatus();
+        openFloorModal(floor);
+        toastr.success('摘要已保存');
+    });
+    panel.on('click', '.st-sd__diary-redo', async function () {
+        const btn = $(this).prop('disabled', true).text('生成中…');
+        try { await regenerateDiaryEntry(String($(this).data('id'))); }
+        finally { btn.prop('disabled', false).text('重新生成这一天'); }
+    });
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
     // 日记：点书架上的书打开弹窗；弹窗关闭
     panel.on('click', '.st-sd__diary-book', function () {
