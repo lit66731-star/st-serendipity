@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.20.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.20.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -2906,7 +2906,7 @@ async function summarizeLastRound() {
     if (settings.summaryState) { settings.summaryState.status = 'requesting'; settings.summaryState.pendingBatchId = batchId; }
     isSummarizing = true;
     try {
-        const { systemPrompt, prompt } = buildSummaryPrompt(transcript, lastUserMsg.name || '用户', lastCharMsg.name || '角色', settings.storyTime);
+        const { systemPrompt, prompt } = buildSummaryPrompt(transcript, lastUserMsg.name || '用户', charNamesOf(sel, lastCharMsg), settings.storyTime);
         const raw = await callTaskWithFallback('memory_summary', { prompt, systemPrompt });
         if (currentDataKey() !== keyBefore || settings !== stBefore) {
             console.warn('[Serendipity] 总结期间切换了聊天/角色，本次结果已丢弃，不会写入当前聊天');
@@ -3012,7 +3012,7 @@ async function summarizeLastRound() {
             // 天气 / 关系阶段：天气记到当天，关系只在出现明确表白或分手时变化
             const wx = extractWeather(result);
             if (wx) { settings.storyWeather = wx; if (settings.storyDay != null) { settings.dayWeather = settings.dayWeather || {}; settings.dayWeather[settings.storyDay] = wx; } }
-            applyRelationStage(extractRelationStage(result));
+            if (!selected_group) applyRelationStage(extractRelationStage(result)); // 群聊没有单一的恋爱对象，不写时间卡关系
             // 永不遗忘：模型挑出的关键事实，去重后存进清单，每轮必带
             applyPinned(extractPinned(result), sigBefore, lastIdx, srcSig);
             // 角色实体自动登记（开关开启时）：优先用【人物档案】带出年龄/简介/身份域；模型没输出该行时退回只登记【在场人物】名字
@@ -3091,6 +3091,16 @@ async function summarizeLastRound() {
 // 注：区间总结的手动入口（起/止楼 + 选模式弹窗）已移除；本引擎保留给「立即总结」逐楼补全复用。
 
 // 把选中的索引化消息按「一轮 = 一条用户消息 + 其后连续角色回复」切组；首条若是角色消息单独成组。
+// 摘要里的角色名：单角色取最后一条角色发言；群聊把这一轮所有发言的角色名列出来（用「、」连接）
+function charNamesOf(sel, lastCharMsg) {
+    const names = [];
+    for (const x of (sel || [])) {
+        const n = x && x.m && !x.m.is_user && x.m.name ? String(x.m.name) : '';
+        if (n && !names.includes(n)) names.push(n);
+    }
+    if (!selected_group) return (lastCharMsg && lastCharMsg.name) || '角色';
+    return names.length ? names.join('、') : '角色';
+}
 function groupIntoRounds(indexed) {
     const rounds = [];
     let opening = [];   // 首个用户消息之前的角色消息（开场白 #0），并进第一轮
@@ -3143,7 +3153,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             const maxLen = settings.summaryTranscriptMax || SUMMARY_TRANSCRIPT_MAX;
             const winBudget = resolveTokenBudget(settings.tokenBudget, getTaskModelContext('memory_summary'));
             const win = buildSummaryWindowBudgeted(g, winBudget.input, maxLen);
-            const { systemPrompt, prompt } = buildSummaryPrompt(win.transcript, lastUserMsg.name || '用户', lastCharMsg.name || '角色', settings.storyTime);
+            const { systemPrompt, prompt } = buildSummaryPrompt(win.transcript, lastUserMsg.name || '用户', charNamesOf(g, lastCharMsg), settings.storyTime);
             let raw;
             try {
                 raw = await callTaskWithFallback('memory_summary', { prompt, systemPrompt });
@@ -4162,7 +4172,7 @@ function renderStoryTime() {
             <div class="st-sd__jump-btns"><button class="st-sd__jump-ok">采用</button><button class="st-sd__jump-no">忽略</button></div></div>`
         : '';
     const rel = settings.userRelation || {};
-    const relHtml = '<div class="st-sd__story-rel is-' + (rel.stage === '已表白' ? 'yes' : rel.stage === '未表白' ? 'no' : 'other') + '"><b>关系</b><span>' + escapeHtml(relationText() || '未表白') + '</span>'
+    const relHtml = selected_group ? '' : '<div class="st-sd__story-rel is-' + (rel.stage === '已表白' ? 'yes' : rel.stage === '未表白' ? 'no' : 'other') + '"><b>关系</b><span>' + escapeHtml(relationText() || '未表白') + '</span>'
         + (rel.day != null && rel.stage !== '未表白' ? '<em>第 ' + rel.day + ' 天</em>' : '') + '<small>以是否表白为准</small></div>';
     el.html(eyebrow + icon + '<div class="st-sd__story-hero">' + hero + '</div>' + sub + metaHtml + relHtml + jumpHtml);
 }
@@ -6736,8 +6746,8 @@ function moveSubInk(draw) {
 function renderCharBinding() {
     const el = $('#st-serendipity .st-sd__char');
     if (!el.length) return;
-    el.text(activeChar || '未绑定角色');
-    $('#st-serendipity .st-sd__bindrow').toggleClass('is-empty', !activeChar);
+    el.text(selected_group ? '群聊 · 多角色' : (activeChar || '未绑定角色'));
+    $('#st-serendipity .st-sd__bindrow').toggleClass('is-empty', !activeChar && !selected_group);
 }
 
 // ---------------- 图标 ----------------
