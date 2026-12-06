@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.21.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.21.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -365,6 +365,7 @@ function freshCharSettings() {
         compressKeep: 20,       // 生成摘要时保留最近多少条消息不纳入摘要（留给正文上下文）
         compressBackupDownload: false, // 生成摘要后是否自动下载 JSON 备份文件（默认关：全文已在面板归档可回看，旧楼层也已隐藏可 /unhide 恢复，手机上下载易导致页面跳走）
         autoCompress: true,     // 每 N 楼自动区间总结开关（默认开；N=autoCompressEvery）
+        historyRollup: true,    // 剧情历史超预算时，是否自动把旧段合并成章/卷（每次会调用一次摘要模型；关闭后按预算截断）
         autoCompressEvery: 100, // 距上次区间摘要每新增 N 层（一层=用户+角色一轮）未总结正文就自动触发一次区间摘要
         lastCompressToKey: '',  // 上次压缩归档到哪条消息的身份键（messageSig，独立于总结水位线；二次压缩只归档这之后的新消息，不从第1楼重来）
         summaryArchive: [],     // 剧情摘要归档 [{ id, at, from, to, text, raw, rawSize }]：原文全文归档 + 摘要替身（旧楼层隐藏、不删）
@@ -656,6 +657,7 @@ function normalizeCharSettings(cs) {
     cs.compressKeep = (Number(cs.compressKeep) >= 2 && Number(cs.compressKeep) <= 200) ? Math.floor(Number(cs.compressKeep)) : 20;
     if (cs.compressBackupDownload === undefined) cs.compressBackupDownload = false;
     if (cs.autoCompress === undefined) cs.autoCompress = true;
+    if (cs.historyRollup === undefined) cs.historyRollup = true;
     cs.autoCompressEvery = (Number(cs.autoCompressEvery) >= 10 && Number(cs.autoCompressEvery) <= 10000) ? Math.floor(Number(cs.autoCompressEvery)) : 100;
     if (typeof cs.storyTime !== 'string') cs.storyTime = '';
     if (cs.storyDay === undefined || cs.storyDay === null || isNaN(cs.storyDay)) cs.storyDay = null;
@@ -3652,7 +3654,7 @@ async function rollupText(items, level) {
     throw lastErr;
 }
 async function maybeRollupHistory() {
-    if (historyRolling || !settings || !taskConfigured('incremental_digest')) return;
+    if (historyRolling || !settings || settings.historyRollup === false || !taskConfigured('incremental_digest')) return;
     if (isCompressing || isSummarizing) return;
     historyRolling = true;
     const st = settings;
@@ -6935,6 +6937,14 @@ function buildPanel() {
           <span class="st-sd__label">字</span>
           <span class="st-sd__hist-state"></span>
         </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
+          <label class="st-sd__label"><input type="checkbox" class="st-sd__compress-on"> 每</label>
+          <input type="number" class="st-sd__compress-every" min="10" max="10000" step="10">
+          <span class="st-sd__label">层自动做一次区间摘要（关闭则不再做）</span>
+        </div>
+        <div class="st-sd__toolbar st-sd__trim-row">
+          <label class="st-sd__label"><input type="checkbox" class="st-sd__rollup-on"> 剧情历史超预算时，自动把旧段合并成章/卷（每次调用一次摘要模型，关闭则只按预算截断）</label>
+        </div>
         <div class="st-sd__toolbar st-sd__summary-bar">
           <button type="button" class="st-sd__read-chat" title="读取当前页面的聊天记录，重新分好楼层">读取</button>
           <button type="button" class="st-sd__calibrate" title="合并重复的剧情线、同名人物、完全相同的伏笔（不可撤销）">一键校准</button>
@@ -7316,6 +7326,15 @@ function bindPanelEvents() {
         saveSettings(); updatePromptInjection(); renderPinned();
     });
     // 剧情历史注入预算
+    panel.on('change', '.st-sd__compress-on', function () { settings.autoCompress = this.checked; saveSettings(); renderTrimState(); });
+    panel.on('change', '.st-sd__compress-every', function () {
+        let v = parseInt(this.value, 10);
+        if (isNaN(v)) v = 100;
+        settings.autoCompressEvery = Math.max(10, Math.min(10000, v));
+        this.value = settings.autoCompressEvery;
+        saveSettings(); renderTrimState();
+    });
+    panel.on('change', '.st-sd__rollup-on', function () { settings.historyRollup = this.checked; saveSettings(); renderTrimState(); });
     panel.on('change', '.st-sd__hist-budget', function () {
         let v = parseInt(this.value, 10);
         if (isNaN(v)) v = 6000;
@@ -8456,6 +8475,9 @@ function renderTrimState() {
     if (!el.length || !settings) return;
     const bi = $('#st-serendipity .st-sd__hist-budget');
     if (bi.length && document.activeElement !== bi[0]) bi.val(histBudget());
+    $('#st-serendipity .st-sd__compress-on').prop('checked', settings.autoCompress !== false);
+    if (document.activeElement !== $('#st-serendipity .st-sd__compress-every')[0]) $('#st-serendipity .st-sd__compress-every').val(Math.max(10, Math.floor(Number(settings.autoCompressEvery) || 100)));
+    $('#st-serendipity .st-sd__rollup-on').prop('checked', settings.historyRollup !== false);
     const block = buildCharHistoryBlock();
     const ch = (Array.isArray(settings.charChapters) ? settings.charChapters : []);
     $('#st-serendipity .st-sd__hist-state').text('当前注入约 ' + block.length + ' 字' + (ch.length ? ' · 已合并 ' + ch.filter(c => c.level === 1).length + ' 章' + (ch.some(c => c.level > 1) ? ' / ' + ch.filter(c => c.level > 1).length + ' 卷' : '') : ''));
