@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.21.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.22.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -413,6 +413,7 @@ function freshCharSettings() {
         autoFixTime: false,     // 每轮总结后是否自动修复时间数据（默认关：只检测提醒）
         summaryJournal: [],     // 已废弃：旧版整批快照回滚日志。现在改用记忆/时间线条目的 src 来源做定向失效，此字段仅保留兼容旧数据、不再写入
         foreshadows: [],        // 伏笔/未完成事项 [{ id, title, status, note, day }]
+        storylineEnabled: true, // 剧情线总开关：关闭后总结不再提取剧情线、不注入正文（已有数据保留）
         storylines: [],         // 剧情线/多线关联 [{ id, title, kind, status, summary, goal, startDay, lastDay }]（kind:主线/支线/感情线/伏笔线；status:进行中/已结束/搁置）
         injectForeshadows: false, // 是否把未完成伏笔注入正文提醒模型（默认关，以本地管理为主）
         injectChecks: true,      // 是否把已发现的一致性冲突注入正文提醒模型避免重犯（默认开，验证层闭环）
@@ -658,6 +659,7 @@ function normalizeCharSettings(cs) {
     if (cs.compressBackupDownload === undefined) cs.compressBackupDownload = false;
     if (cs.autoCompress === undefined) cs.autoCompress = true;
     if (cs.historyRollup === undefined) cs.historyRollup = true;
+    if (cs.storylineEnabled === undefined) cs.storylineEnabled = true;
     cs.autoCompressEvery = (Number(cs.autoCompressEvery) >= 10 && Number(cs.autoCompressEvery) <= 10000) ? Math.floor(Number(cs.autoCompressEvery)) : 100;
     if (typeof cs.storyTime !== 'string') cs.storyTime = '';
     if (cs.storyDay === undefined || cs.storyDay === null || isNaN(cs.storyDay)) cs.storyDay = null;
@@ -1624,7 +1626,7 @@ function buildSummaryPrompt(transcript, userName, charName, storyTime) {
             '【别名】本段原文明确指明「某个外号/代称/线上昵称」就是「某个正式名字」时，写成「别名=正式名」，多条用「；」分隔；没有写「无」。只在原文明确说明时才写（如「沈导就是沈星辞」），不要猜测。',
             '【对话归属】本段叙述中带引号的台词，若原文能确定说话人，写成「台词前8字|说话人名」，多条用「；」分隔；无法确定的不要写；没有写「无」。线上消息「【名字：内容】」的说话人就是其名字，不必写在这里。',
             '【永记】本段出现的、以后无论过多久都绝不能忘的关键事实（重大转折、确认的关系、生死、重要承诺与约定、纪念日、身份秘密、世界规则），每条一句话并写明第几天，多条用「；」分隔；日常琐事不算，没有写「无」',
-        ].join('\n'),
+        ].join('\n').split('\n').filter(l => settings.storylineEnabled !== false || !l.startsWith('【剧情线】')).join('\n'),
         prompt: transcript,
     };
 }
@@ -3043,7 +3045,7 @@ async function summarizeLastRound() {
             // 情感线：解析并追加关系变化（无变化/解析失败则不动；历史只追加不改写）
             applyRelationshipChange(extractRelationshipChange(result), sigBefore, lastIdx, srcSig);
             // 剧情线：解析并按线名合并（新线追加、已有线更新状态/进展）
-            applyStorylines(extractStorylines(result), sigBefore, lastIdx, srcSig);
+            if (settings.storylineEnabled !== false) applyStorylines(extractStorylines(result), sigBefore, lastIdx, srcSig);
             // 天气 / 关系阶段：天气记到当天，关系只在出现明确表白或分手时变化
             const wx = extractWeather(result);
             if (wx) { settings.storyWeather = wx; if (settings.storyDay != null) { settings.dayWeather = settings.dayWeather || {}; settings.dayWeather[settings.storyDay] = wx; } }
@@ -3811,7 +3813,7 @@ function updatePromptInjection() {
     );
 
     // 剧情线注入：只注入「进行中」的线（已结束/搁置不占 token），让模型持续推进主线/支线目标
-    const storylineBlock = settings.memoryEnabled ? buildStorylineBlock().trim() : '';
+    const storylineBlock = (settings.memoryEnabled && settings.storylineEnabled !== false) ? buildStorylineBlock().trim() : '';
     sdSetPrompt(
         'serendipity_storylines',
         storylineBlock ? '[Serendipity 剧情线]\n以下是当前进行中的剧情线（类型/目标/进展）。请在后续生成中持续推进这些线的目标、不要遗忘或跑偏；某条线剧情明确完结或暂时搁置时，请在总结里把它的状态写成「已结束」或「搁置」。\n\n' + storylineBlock : '',
@@ -6703,6 +6705,7 @@ const STORYLINE_CODES = { '主线': 'MAIN', '支线': 'SIDE', '感情线': 'BOND
 function renderStorylines() {
     const list = $('#st-serendipity .st-sd__sl-list');
     if (!list.length) return;
+    $('#st-serendipity .st-sd__sl-enabled').prop('checked', settings.storylineEnabled !== false);
     if (!settings.storylines.length) {
         list.html(sdSec('01', '剧情线', '0 条') + '<div class="st-sd__floor-empty">暂无剧情线。总结时模型会自动提取（「线名|类型|状态|目标|进展」），也可以在下方手动新建。</div>');
         return;
@@ -7059,6 +7062,7 @@ function buildPanel() {
       </div>
 
       <div class="st-sd__pane" data-pane="storyline" style="display:none">
+        <div class="st-sd__toolbar"><label class="st-sd__label"><input type="checkbox" class="st-sd__sl-enabled"> 启用剧情线（关闭后总结不再提取剧情线、不注入正文；已有的线保留）</label></div>
         <div class="st-sd__sl-list"></div>
         <div class="st-sd__sec"><b>02</b><h3>新建剧情线</h3><i></i></div>
         <div class="st-sd__add-row">
@@ -7326,6 +7330,11 @@ function bindPanelEvents() {
         saveSettings(); updatePromptInjection(); renderPinned();
     });
     // 剧情历史注入预算
+    panel.on('change', '.st-sd__sl-enabled', function () {
+        settings.storylineEnabled = this.checked;
+        saveSettings(); updatePromptInjection(); renderStorylines();
+        toastr.info(this.checked ? '剧情线已开启' : '剧情线已关闭：之后总结不再提取，正文不再注入剧情线');
+    });
     panel.on('change', '.st-sd__compress-on', function () { settings.autoCompress = this.checked; saveSettings(); renderTrimState(); });
     panel.on('change', '.st-sd__compress-every', function () {
         let v = parseInt(this.value, 10);
