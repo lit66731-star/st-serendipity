@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.23.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.23.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -382,6 +382,7 @@ function freshCharSettings() {
         historyBudget: 6000,    // 剧情历史每轮注入的字数预算
         charHistory: [],        // 剧情历史（滚动区间摘要）[{ id, at, from, to, text }]：每 100 层追加一段详细摘要，模型每轮当历史读；正文不隐藏、不入 char history
         diary: [],              // 日记（跟随剧情时间）[{ id, day, text, at }]：每过一天自动为该天写一条叙事日记
+        dayAnchor: null,        // 日期→天数锚点 { abs: 第1天的日序号, last: 最近一次解析到的日期日序号 }；有了日期就按日期算天数
         diaryCurDay: null,      // 日记正在按哪一天切段（按「轮所属的天」记，不看 storyDay，手动改天数也不会漏天）
         diaryDayStartIdx: -1,   // 当前这一天从哪条消息开始（0-based；-1=还没建立）
         diaryQueue: [],         // 待写日记队列 [{ day, startIdx, endIdx, tries }]（生成失败留在队列里重试）
@@ -1685,6 +1686,55 @@ function extractTimeAxis(text) {
     }
     if (day == null && !location && !event) return null;
     return { day, period, location, event, recollection: RECOLLECTION_RE.test(event), raw };
+}
+
+// ---------------- 按日期算天数（一月一日 00:00 = 第一天，一月二日 00:00 = 第二天） ----------------
+// 从【时间】文本里取公历式日期：「2026年1月1日」「星历1297年4月20日 星期日 18:05」「1月1日」；取不到返回 null
+function parseCalendarDate(text) {
+    const t = String(text || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+    let m = t.match(/(\d{1,5})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
+    if (m) return { y: +m[1], m: +m[2], d: +m[3] };
+    m = t.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
+    if (m) return { y: null, m: +m[1], d: +m[2] };
+    return null;
+}
+// 日期 → 日序号（自 1970-01-01 起的天数）；非法日期（如 2 月 30 日）返回 null。没写年份时取离上次日期最近的那一年。
+function calendarDayNumber(c, nearAbs) {
+    if (!c || c.m < 1 || c.m > 12 || c.d < 1 || c.d > 31) return null;
+    const valid = (y) => { const dt = new Date(Date.UTC(y, c.m - 1, c.d)); return dt.getUTCMonth() === c.m - 1 && dt.getUTCDate() === c.d; };
+    if (c.y != null) return valid(c.y) ? Math.round(Date.UTC(c.y, c.m - 1, c.d) / 86400000) : null;
+    const base = nearAbs != null ? new Date(nearAbs * 86400000).getUTCFullYear() : new Date().getUTCFullYear();
+    let best = null;
+    for (const y of [base - 1, base, base + 1]) {
+        if (!valid(y)) continue;
+        const a = Math.round(Date.UTC(y, c.m - 1, c.d) / 86400000);
+        if (nearAbs == null) return a;
+        if (best == null || Math.abs(a - nearAbs) < Math.abs(best - nearAbs)) best = a;
+    }
+    return best;
+}
+// 用【时间】的日期校正本轮的天数：第一次见到日期时定锚点（该日 = 模型写的天数，没写则为第1天）；之后天数 = 日期 - 锚点 + 1。
+// 只改天数，不改时间文字；与模型写的天数不一致时以日期为准，并记入时间修复日志。
+function alignDayToDate(axis, timeText) {
+    if (!axis || !settings) return axis;
+    const c = parseCalendarDate(timeText);
+    if (!c) return axis;
+    const anc = settings.dayAnchor;
+    const abs = calendarDayNumber(c, anc && anc.last != null ? anc.last : null);
+    if (abs == null) return axis;
+    if (!anc || anc.abs == null) {
+        const d0 = axis.day != null ? axis.day : 1;
+        settings.dayAnchor = { abs: abs - (d0 - 1), last: abs };
+        return axis;
+    }
+    anc.last = abs;
+    const day = abs - anc.abs + 1;
+    if (day < 1) return axis; // 早于锚点的日期不改动，交给原有的倒退保护
+    if (axis.day !== day) {
+        logTimeFix('按日期校正天数：「' + String(timeText).trim() + '」属于第' + day + '天（总结写的是' + (axis.day != null ? '第' + axis.day + '天' : '无天数') + '）');
+        axis.day = day;
+    }
+    return axis;
 }
 
 // 判断新进度天数相对当前天数的走向：backward=倒退 / jump=一次跳过太多天 / ok
@@ -2999,7 +3049,7 @@ async function summarizeLastRound() {
             // 解析出新剧情时间，解析失败则沿用上一次（保证时间线不倒退、不丢失）
             let newStoryTime = extractStoryTime(result) || settings.storyTime;
             // 解析结构化时间轴（第X天/地点/重要事情），解析失败则沿用上一次，保证时间轴不倒退
-            const axis = extractTimeAxis(result);
+            const axis = alignDayToDate(extractTimeAxis(result), extractStoryTime(result));
             // 写入保护：天数比当前小 = 模型把「回忆过去」写成了当前进度，不回退时间轴、不记成当前条目
             let adv = axis ? checkTimeAdvance(axis.day) : { kind: 'ok' };
             // 已有待确认的大跨度：新总结回到原进度附近 = 上次误判，丢弃；与待确认天数吻合 = 采用
@@ -3214,7 +3264,7 @@ async function summarizeManualRange(startFloor, endFloor, mode) {
             const sigBefore = messageSig(lastMsg);
             const srcSig = contentSignature(lastMsg.mes);
             const newStoryTime = extractStoryTime(result) || settings.storyTime;
-            const axis = extractTimeAxis(result);
+            const axis = alignDayToDate(extractTimeAxis(result), extractStoryTime(result));
             // 结构化行已单独存（此处只把正文存进记忆，保持正文干净）
             const memoryText = result.trim().replace(/【时间轴】[^\n]*\n?/, '').replace(/【世界状态】[^\n]*\n?/, '').replace(/【关系变化】[^\n]*\n?/, '').replace(/【人物档案】[^\n]*\n?/, '').replace(/【剧情线】[^\n]*\n?/, '').replace(/【纪念日】[^\n]*\n?/, '').replace(/【别名】[^\n]*\n?/, '').replace(/【对话归属】[^\n]*\n?/, '').trim();
             if (!memoryText) continue;
