@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.23.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.23.2'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1735,6 +1735,35 @@ function alignDayToDate(axis, timeText) {
         axis.day = day;
     }
     return axis;
+}
+
+// 按日期重算已有时间轴的天数。锚点没有时，用「有日期且天数最小」的那条反推（它的天数 = 那条的天数）。
+// 只改有可解析日期的条目；返回 { changed, total, anchored, reason }
+function recalcTimelineDays() {
+    const list = Array.isArray(settings.timeline) ? settings.timeline : [];
+    let anc = settings.dayAnchor;
+    if (!anc || anc.abs == null) {
+        const cands = list.filter(e => e && e.day != null && parseCalendarDate(e.time))
+            .map(e => ({ e, abs: calendarDayNumber(parseCalendarDate(e.time), null) }))
+            .filter(x => x.abs != null)
+            .sort((a, b) => a.e.day - b.e.day);
+        if (!cands.length) return { changed: 0, total: list.length, anchored: false, reason: '没有带日期的时间轴条目，无法定锚点' };
+        anc = { abs: cands[0].abs - (cands[0].e.day - 1), last: cands[0].abs };
+        settings.dayAnchor = anc;
+    }
+    let changed = 0, total = 0;
+    for (const e of list) {
+        if (!e || !e.time) continue;
+        const c = parseCalendarDate(e.time);
+        if (!c) continue;
+        const abs = calendarDayNumber(c, anc.abs);
+        if (abs == null) continue;
+        total++;
+        const day = abs - anc.abs + 1;
+        if (day >= 1 && e.day !== day) { e.day = day; changed++; }
+    }
+    if (changed) logTimeFix('按日期重算已有时间轴天数：校正 ' + changed + ' 条');
+    return { changed, total, anchored: true, reason: '' };
 }
 
 // 判断新进度天数相对当前天数的走向：backward=倒退 / jump=一次跳过太多天 / ok
@@ -6148,6 +6177,7 @@ function renderTimeAxis() {
             }).join('');
             for (const id of [...timelineSelected]) if (!settings.timeline.some(e => e.id === id)) timelineSelected.delete(id);
             list.html(sdSec('02', '时间线', entries.length + ' 幕 · ' + groups.length + ' 天')
+                + '<div class="st-sd__tl-tools"><button type="button" class="st-sd__mbtn st-sd__tl-recalc" title="用每条的日期（X 月 X 日）重新算天数，1 月 1 日为第一天">按日期重算天数</button></div>'
                 + sdSearchBox('tl', '搜索时间线（天数 / 地点 / 事件）')
                 + timelineBatchHtml()
                 + '<div class="st-sd__rail" data-scope="tl">' + html + '</div>');
@@ -8301,6 +8331,13 @@ function bindPanelEvents() {
         timelineSelected.clear();
         afterTimelineChange();
         toastr.success('已把 ' + n + ' 条移到第 ' + v + ' 天');
+    });
+    panel.on('click', '.st-sd__tl-recalc', function () {
+        if (!confirm('按每条记录的日期重新计算天数（1 月 1 日为第一天）。会修改已有时间轴的「第几天」，确定继续吗？')) return;
+        const r = recalcTimelineDays();
+        if (!r.anchored) { toastr.warning(r.reason); return; }
+        if (r.changed) { afterTimelineChange(); }
+        toastr.success('已按日期重算：' + r.total + ' 条带日期的记录，校正 ' + r.changed + ' 条');
     });
     panel.on('click', '.st-sd__tl-sel-clear', function () {
         timelineSelected.clear();
