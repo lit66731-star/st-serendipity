@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.22.1'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.23.0'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -4650,7 +4650,7 @@ function openDiaryModal(diaryId) {
     overlay.find('.st-sd__diary-modal-body').html(d.text
         ? (head ? '<div class="st-sd__diary-head">' + head + '</div>' : '') + '<div class="st-sd__diary-text">' + escapeHtml(d.text).replace(/\n+/g, '</p><p>').replace(/^/, '<p>').replace(/$/, '</p>') + '</div>'
         : '<div class="st-sd__floor-empty">这天还没有日记内容。</div>');
-    overlay.find('.st-sd__diary-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__diary-redo" data-id="' + escapeHtml(d.id) + '">重新生成这一天</button></div>');
+    overlay.find('.st-sd__diary-modal-body').append('<div class="st-sd__floor-redo-row"><button type="button" class="st-sd__diary-del" data-id="' + escapeHtml(d.id) + '">删除这篇</button> <button type="button" class="st-sd__diary-redo" data-id="' + escapeHtml(d.id) + '">重新生成这一天</button></div>');
     overlay.show();
 }
 // 旧日记没存原文范围：按这天的时间线条目推算（这天第一条 → 下一天第一条之前）
@@ -6022,6 +6022,18 @@ function renderRecallIndexState() {
 // 当前锚点 + 时间线列表（已过X天 / 第X天·年月日几时几分·地点 / 重要事情，不断叠加，可编辑/删除）
 let timelineEditingId = null;
 
+// 时间轴批量选择：选中的记录 id（只在内存里，刷新即清空）
+const timelineSelected = new Set();
+const tlDayKey = (e) => (e && e.day != null ? String(e.day) : 'none');
+function timelineBatchHtml() {
+    if (!timelineSelected.size) return '';
+    return '<div class="st-sd__tl-batch">'
+        + '<span>已选 ' + timelineSelected.size + ' 条</span>'
+        + '<button type="button" class="st-sd__mbtn st-sd__tl-sel-del">删除所选</button>'
+        + '<span class="st-sd__tl-batch-move">移到第 <input type="number" class="st-sd__tl-move-to" min="0" step="1"> 天 <button type="button" class="st-sd__mbtn st-sd__tl-sel-move">移动</button></span>'
+        + '<button type="button" class="st-sd__mbtn st-sd__tl-sel-clear">清空选择</button>'
+        + '</div>';
+}
 function renderTimeAxis() {
     const cur = $('#st-serendipity .st-sd__axis-current');
     if (cur.length) {
@@ -6054,6 +6066,7 @@ function renderTimeAxis() {
                 }
                 return '<div class="st-sd__tl-item" data-id="' + e.id + '">'
                     + '<div class="st-sd__tl-head">'
+                    + '<input type="checkbox" class="st-sd__tl-check" data-id="' + e.id + '"' + (timelineSelected.has(e.id) ? ' checked' : '') + ' title="选中以批量删除或移动">'
                     + '<span class="st-sd__tl-time">' + (e.time ? escapeHtml(e.time) : '—') + '</span>'
                     + (e.location ? '<span class="st-sd__tl-loc">' + escapeHtml(e.location) + '</span>' : '')
                     + '<span class="st-sd__memory-actions"><button type="button" class="st-sd__tl-edit" data-id="' + e.id + '">编辑</button><button type="button" class="st-sd__tl-del" data-id="' + e.id + '">删除</button></span>'
@@ -6075,12 +6088,18 @@ function renderTimeAxis() {
                     + '<strong>' + (g.day != null ? '第 ' + g.day + ' 天' : '未定日') + '</strong>'
                     + '<em>' + (g.day != null ? 'DAY ' + String(g.day).padStart(3, '0') : 'DAY ???') + (now ? ' · NOW' : '') + '</em>'
                     + '<i></i><span>' + g.items.length + ' 幕</span>';
+                const dk = tlDayKey({ day: g.day });
+                const dayAct = '<div class="st-sd__tl-dayact">'
+                    + '<button type="button" class="st-sd__mbtn st-sd__tl-day-all" data-day="' + dk + '">全选本天</button>'
+                    + '<button type="button" class="st-sd__mbtn st-sd__tl-day-del" data-day="' + dk + '">删除本天</button></div>';
                 return '<div class="st-sd__rail-group' + (now ? ' is-now' : '') + '">'
-                    + sdFold(key, '<div class="st-sd__rail-day">' + head + '</div>', g.items.map(itemHtml).join(''), now)
+                    + sdFold(key, '<div class="st-sd__rail-day">' + head + '</div>', dayAct + g.items.map(itemHtml).join(''), now)
                     + '</div>';
             }).join('');
+            for (const id of [...timelineSelected]) if (!settings.timeline.some(e => e.id === id)) timelineSelected.delete(id);
             list.html(sdSec('02', '时间线', entries.length + ' 幕 · ' + groups.length + ' 天')
                 + sdSearchBox('tl', '搜索时间线（天数 / 地点 / 事件）')
+                + timelineBatchHtml()
                 + '<div class="st-sd__rail" data-scope="tl">' + html + '</div>');
         }
     }
@@ -7456,6 +7475,17 @@ function bindPanelEvents() {
     });
     panel.on('click', '.st-sd__floor-overlay', function (e) { if (e.target === this) closeFloorModal(); });
     // 日记：点书架上的书打开弹窗；弹窗关闭
+    panel.on('click', '.st-sd__diary-del', function () {
+        const id = String($(this).attr('data-id'));
+        const d = (settings.diary || []).find(x => x.id === id);
+        if (!d) return;
+        if (!confirm('确定删除第 ' + (d.day != null ? d.day : '?') + ' 天的这篇日记吗？（不可撤销）')) return;
+        settings.diary = settings.diary.filter(x => x.id !== id);
+        saveSettings();
+        renderDiary();
+        closeDiaryModal();
+        toastr.success('已删除这篇日记');
+    });
     panel.on('click', '.st-sd__diary-book', function () {
         openDiaryModal(String($(this).data('diary')));
     });
@@ -8180,6 +8210,50 @@ function bindPanelEvents() {
         if (!confirm('确定删除这条时间轴记录吗？')) return;
         settings.timeline = settings.timeline.filter(x => x.id !== id);
         saveSettings();
+        renderTimeAxis();
+    });
+    // 批量：勾选 / 全选本天 / 删除本天 / 删除所选 / 移到第X天
+    const afterTimelineChange = () => { saveSettings(); updatePromptInjection(); renderTimeAxis(); };
+    panel.on('change', '.st-sd__tl-check', function () {
+        const id = String($(this).data('id'));
+        if (this.checked) timelineSelected.add(id); else timelineSelected.delete(id);
+        renderTimeAxis();
+    });
+    panel.on('click', '.st-sd__tl-day-all', function () {
+        const dk = String($(this).attr('data-day'));
+        const ids = settings.timeline.filter(e => tlDayKey(e) === dk).map(e => e.id);
+        const allSel = ids.length > 0 && ids.every(id => timelineSelected.has(id));
+        ids.forEach(id => (allSel ? timelineSelected.delete(id) : timelineSelected.add(id)));
+        renderTimeAxis();
+    });
+    panel.on('click', '.st-sd__tl-day-del', function () {
+        const dk = String($(this).attr('data-day'));
+        const n = settings.timeline.filter(e => tlDayKey(e) === dk).length;
+        const label = dk === 'none' ? '未定日' : '第 ' + dk + ' 天';
+        if (!confirm('确定删除' + label + '的全部 ' + n + ' 条时间轴记录吗？（不可撤销）')) return;
+        settings.timeline = settings.timeline.filter(e => tlDayKey(e) !== dk);
+        afterTimelineChange();
+        toastr.success('已删除' + label + '的 ' + n + ' 条记录');
+    });
+    panel.on('click', '.st-sd__tl-sel-del', function () {
+        const n = timelineSelected.size;
+        if (!n || !confirm('确定删除所选的 ' + n + ' 条时间轴记录吗？（不可撤销）')) return;
+        settings.timeline = settings.timeline.filter(e => !timelineSelected.has(e.id));
+        timelineSelected.clear();
+        afterTimelineChange();
+        toastr.success('已删除 ' + n + ' 条记录');
+    });
+    panel.on('click', '.st-sd__tl-sel-move', function () {
+        const v = parseInt(panel.find('.st-sd__tl-move-to').val(), 10);
+        if (isNaN(v) || v < 0) { toastr.warning('请填写要移到的天数（0 或正整数）'); return; }
+        let n = 0;
+        for (const e of settings.timeline) if (timelineSelected.has(e.id)) { e.day = v; n++; }
+        timelineSelected.clear();
+        afterTimelineChange();
+        toastr.success('已把 ' + n + ' 条移到第 ' + v + ' 天');
+    });
+    panel.on('click', '.st-sd__tl-sel-clear', function () {
+        timelineSelected.clear();
         renderTimeAxis();
     });
 
