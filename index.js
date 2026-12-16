@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.23.2'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.23.3'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1692,10 +1692,27 @@ function extractTimeAxis(text) {
 // 从【时间】文本里取公历式日期：「2026年1月1日」「星历1297年4月20日 星期日 18:05」「1月1日」；取不到返回 null
 function parseCalendarDate(text) {
     const t = String(text || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
-    let m = t.match(/(\d{1,5})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
-    if (m) return { y: +m[1], m: +m[2], d: +m[3] };
-    m = t.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
-    if (m) return { y: null, m: +m[1], d: +m[2] };
+    const CN_DIGIT = /^[〇零一二三四五六七八九\d]+$/;
+    // 年：阿拉伯数字，或逐位中文数字（一九九七 / 一二九七）
+    const yearOf = (x) => {
+        if (/^\d+$/.test(x)) return parseInt(x, 10);
+        if (CN_DIGIT.test(x)) return parseInt(x.replace(/[〇零]/g, '0').replace(/[一二三四五六七八九]/g, c => '一二三四五六七八九'.indexOf(c) + 1), 10);
+        return null;
+    };
+    // 月 / 日：阿拉伯数字，或中文数字（一、十二、二十三）
+    const numOf = (x) => (/^\d+$/.test(x) ? parseInt(x, 10) : parseDayNumber(x));
+    const SEP = '\\s*[年/\\-.]\\s*';
+    const full = new RegExp('([〇零一二三四五六七八九\\d]{1,5})' + SEP + '([〇零一二三四五六七八九十\\d]{1,3})\\s*(?:月|[/\\-.])\\s*([〇零一二三四五六七八九十\\d]{1,3})\\s*[日号]?');
+    let m = t.match(full);
+    if (m && /年|[/\-.]/.test(t.slice(m.index, m.index + m[0].length + 1))) {
+        const y = yearOf(m[1]), mo = numOf(m[2]), d = numOf(m[3]);
+        if (y != null && mo != null && d != null) return { y, m: mo, d };
+    }
+    const md = t.match(/([〇零一二三四五六七八九十\d]{1,3})\s*月\s*([〇零一二三四五六七八九十\d]{1,3})\s*[日号]/);
+    if (md) {
+        const mo = numOf(md[1]), d = numOf(md[2]);
+        if (mo != null && d != null) return { y: null, m: mo, d };
+    }
     return null;
 }
 // 日期 → 日序号（自 1970-01-01 起的天数）；非法日期（如 2 月 30 日）返回 null。没写年份时取离上次日期最近的那一年。
