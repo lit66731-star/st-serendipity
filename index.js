@@ -28,7 +28,7 @@ import { layoutPlaces, mapSvg, mountGlobe } from './src/ink-map.js';
 import { playIntro } from './src/ink-intro.js';
 
 const extensionName = 'serendipity';
-const VERSION = '2.22.0'; // 面板标题旁展示，更新时与 manifest.json 同步
+const VERSION = '2.22.1'; // 面板标题旁展示，更新时与 manifest.json 同步
 
 const TIER_LIMIT = 10; // 满 10 条晋级
 
@@ -1548,8 +1548,8 @@ function renderModelLogs() {
         const st = String(tx.status || '');
         const cls = st === 'committed' ? 'ok' : st === 'failed_retryable' ? 'failed' : st === 'invalidated' ? 'void' : 'pending';
         return '<div class="st-sd__mrow st-sd__mrow--log is-' + cls + '"><div class="st-sd__mrow-main">'
-            + '<span class="st-sd__mrow-name">' + escapeHtml(tx.batchId || '') + '</span>'
-            + '<span class="st-sd__mrow-src">' + escapeHtml(tx.status || '') + ' · ' + escapeHtml(fmtTime(tx.at || Date.now())) + (tx.count != null ? ' · ' + tx.count + ' 条' : '') + err + '</span></div></div>';
+            + '<span class="st-sd__mrow-name">' + escapeHtml(tx.batchId || '') + (tx.regressed ? ' ⚠ 游标回退' : '') + '</span>'
+            + '<span class="st-sd__mrow-src">' + escapeHtml(tx.status || '') + ' · ' + escapeHtml(fmtTime(tx.at || Date.now())) + (tx.fromFloor != null ? ' · 第' + tx.fromFloor + '–' + tx.toFloor + '楼' : '') + (tx.count != null ? ' · ' + tx.count + ' 条' : '') + err + '</span></div></div>';
     };
     const sTxs = (Array.isArray(settings.summaryTransactions) ? settings.summaryTransactions.slice(-20).reverse() : []).map(row).join('');
     const cTxs = (Array.isArray(settings.compressionTransactions) ? settings.compressionTransactions.slice(-20).reverse() : []).map(row).join('');
@@ -2938,7 +2938,11 @@ async function summarizeLastRound() {
     const srcSigBeforeCall = srcSig; // 诊断：总结请求前的内容签名（提交前重取，判断 mes 是否在请求期间变化）
     const srcMesBeforeCall = String(lastMsg.mes == null ? '' : lastMsg.mes); // 诊断：总结请求前的来源正文快照
     const batchId = uid(); // P08：本次总结批次 ID，失败日志里带上，便于定位影响范围
-    const summaryTx = { batchId, status: 'requesting', at: Date.now(), fromKey: messageSig(sel[0].m), toKey: sigBefore, count: sel.length, error: '', retryable: true };
+    // 诊断：这一批的起点若不在已提交游标之后，说明游标回退了，同一段会被重复总结
+    const cursorBefore = settings.lastSummaryIndex;
+    const regressed = typeof cursorBefore === 'number' && cursorBefore >= 0 && sel[0].i <= cursorBefore;
+    if (regressed) console.warn('[Serendipity][诊断] 游标回退：本批从第' + (sel[0].i + 1) + '楼开始，但已提交到第' + (cursorBefore + 1) + '楼');
+    const summaryTx = { batchId, status: 'requesting', at: Date.now(), fromFloor: sel[0].i + 1, toFloor: lastIdx + 1, regressed, fromKey: messageSig(sel[0].m), toKey: sigBefore, count: sel.length, error: '', retryable: true };
     recordSummaryTx(summaryTx);
     if (settings.summaryState) { settings.summaryState.status = 'requesting'; settings.summaryState.pendingBatchId = batchId; }
     isSummarizing = true;
